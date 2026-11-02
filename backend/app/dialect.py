@@ -40,18 +40,23 @@ class DialectDict:
         region = self._data.get(region_id)
         return dict(region["entries"]) if region else {}
 
-    def stt_hint(self, region_id: str, max_words: int = 30, max_chars: int = 200) -> str:
-        """STT prompt 에 넣을 방언 단어 일부. Whisper prompt 는 길이 제한(약 224 토큰)이 있어 앞쪽 일부만 쓴다."""
+    def stt_hint(self, region_id: str, max_words: int = 30, max_chars: int = 200, extra: list[str] | None = None) -> str:
+        """STT prompt 에 넣을 방언 단어 일부. Whisper prompt 는 길이 제한(약 224 토큰)이 있어 앞쪽 일부만 쓴다.
+
+        extra(상황 낱말)가 있으면 방언 단어를 절반까지만 쓰고 같은 길이 제한 안에서 덧붙인다 (발음 보정 모드).
+        """
+        dialect_words = list(self.entries(region_id))[: max_words // 2 if extra else max_words]
         words: list[str] = []
         length = 0
-        for word in self.entries(region_id):
+        for word in [*dialect_words, *(extra or [])]:
             if len(words) >= max_words or length + len(word) + 2 > max_chars:
                 break
             words.append(word)
             length += len(word) + 2
         if not words:
             return ""
-        return f"{self.region_name(region_id)} 사투리 대화. " + ", ".join(words)
+        prefix = f"{self.region_name(region_id)} 사투리 대화. " if self.entries(region_id) else "어르신 상담 전화. "
+        return prefix + ", ".join(words)
 
     def dict_text(self, region_id: str) -> str:
         """LLM 보정 프롬프트용 해당 지역 전체 사전."""

@@ -61,7 +61,7 @@ def test_real_data_files_match_contract():
     assert {"none", "gyeongsang", "jeolla", "chungcheong", "jeju"} <= ids
     assert all(r["count"] >= 30 for r in d.regions() if r["id"] != "none")
     scenarios = json.loads((data / "scenarios.json").read_text(encoding="utf-8"))
-    assert {s["id"] for s in scenarios} == {"hospital", "civil", "parcel"}
+    assert {s["id"] for s in scenarios} == {"general"}
     docs = json.loads((data / "search_docs.json").read_text(encoding="utf-8"))
     assert len(docs) == 40
     SearchEngine(docs)  # 인덱스 생성 가능

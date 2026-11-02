@@ -84,3 +84,76 @@ def test_standardization_accepts_llm_rendering_for_misspelled_dictionary_word():
     assert guard_standardization("밥 문나 오늘", "밥 먹었어요? 오늘", {"뭇나": "먹었니"})[0] == "밥 먹었어요? 오늘"
     # 사전과 상관없는 낱말을 지어낸 경우는 여전히 거부
     assert guard_standardization("아침 진학으로 인사", "아침 친절하게 인사", {"뭇나": "먹었니"})[0] == "아침 진학으로 인사"
+
+
+def test_snap_to_dictionary_restores_misheard_dialect_words():
+    from app.guard import snap_to_dictionary
+
+    entries = {"메누리": "며느리", "어데": "어디", "배차": "배추"}
+    # 실제 사례: turbo STT 가 경상도 '메누리' 를 '맨우리', 전라도 녹음을 '맨누리' 로 적음
+    assert snap_to_dictionary("우리 맨우리는 착해가", entries)[0] == "우리 메누리는 착해가"
+    assert snap_to_dictionary("그 집 맨누리는 아침", entries)[0] == "그 집 메누리는 아침"
+    assert snap_to_dictionary("어대 가면 되노", entries)[0] == "어데 가면 되노"
+    # 첫 소리가 다른 낱말, 이미 표준어인 낱말은 건드리지 않는다
+    assert snap_to_dictionary("어제 배추 사러 어디 갔노", entries) == ("어제 배추 사러 어디 갔노", [])
+
+
+def test_guard_rejects_flipped_negation():
+    from app.guard import guard_standardization
+
+    # 실제 사례: 7.8B LLM 이 표준어 문장에서 '없습니다' 를 '있습니다' 로 바꿈 (소리는 비슷해 유사도만으로는 통과)
+    text = "안 그러면 효과가 없습니다."
+    assert guard_standardization(text, "안 그러면 효과가 있습니다.")[0] == text
+    assert guard_correction("약 안 먹었다", "약 먹었다")[0] == "약 안 먹었다"
+
+
+def test_guard_keeps_dictionary_dialect_word_in_dialect_text():
+    # 실제 사례: '배차'(배추의 방언) 를 LLM 이 '배치' 로 바꿈 → 사전 낱말은 그대로 둔다
+    assert guard_correction("배차 한 포기", "배치 한 포기", {"배차": "배추"})[0] == "배차 한 포기"
+    assert guard_correction("배차 한 포기", "배추 한 포기", {"배차": "배추"})[0] == "배추 한 포기"
+
+
+def test_correct_snaps_before_llm_and_standardizes_with_dictionary():
+    llm = _ScriptedLLM('{"dialect_text": "우리 메누리는 착해가", "standard_text": "우리 며느리는 착해서"}')
+    r = llm.correct("우리 맨우리는 착해가", is_elderly=True, region_name="경상도", context="",
+                    dictionary="- 메누리 → 며느리")
+    assert r["dialect_text"] == "우리 메누리는 착해가"
+    assert r["standard_text"] == "우리 며느리는 착해서"
+
+
+def test_dictionary_word_does_not_license_extra_words():
+    # 실제 사례: '우째해야'(사전: 우째→어떻게) 를 LLM 이 '왜 그러니 어떻게 해야' 로 늘림 → 덧붙인 말은 거부
+    raw = "예약할락하는데 우째해야 되는교"
+    entries = {"우째": "어떻게"}
+    assert guard_correction(raw, "예약할락하는데 왜 그러니 어떻게 해야 되는교", entries)[0] == raw
+    assert guard_correction(raw, "예약할락하는데 어떻게해야 되는교", entries)[0] == "예약할락하는데 어떻게해야 되는교"
+
+
+def test_guard_judges_multi_word_span_by_changed_part_only():
+    # 실제 사례: '시간을 맞춰와' 를 LLM 이 '시간 맞춰 먹었니' 로 바꿈. 구간 전체는 0.67 로 비슷해 보이지만 바뀐 곳은 와 → 먹었니
+    raw = "혈압 약은 시간을 맞춰와 챙겨 드셔야지 안 그러면 효과가 없습니다."
+    entries = {"뭇나": "먹었니", "와": "왜"}
+    text, rejected = guard_correction(raw, "혈압 약은 시간 맞춰 먹었니 챙겨 드셔야지 안 그러면 효과가 없습니다.", entries)
+    assert text == raw and rejected
+    assert guard_correction("오늘 복번 8시", "오늘 못 본 8시")[0] == "오늘 못 본 8시"
+
+
+def test_single_syllable_dictionary_word_matches_whole_word_only():
+    from app.guard import guard_standardization
+    from app.llm import dict_substitute
+
+    entries = {"와": "왜"}
+    assert dict_substitute("와 그라노", entries) == "왜 그라노"
+    assert dict_substitute("시간을 맞춰와 사과와 배", entries) == "시간을 맞춰와 사과와 배"
+    # '맞춰와' 속 '와' 를 사전 근거로 삼아 표준어 의역을 받아들이지 않는다
+    assert guard_standardization("시간을 맞춰와", "시간 맞춰 먹었습니까", entries)[0] == "시간을 맞춰와"
+
+
+def test_standardization_must_keep_dictionary_word_meaning():
+    from app.guard import guard_standardization
+
+    # 실제 사례: '무사'(=왜) 가 든 구간을 LLM 이 '왜' 없이 표준어로 바꿈 → 뜻이 빠졌으므로 원문 유지
+    dialect = "요번 추석때도 무사 오지 말라고 얘기했잖아예"
+    entries = {"무사": "왜", "예": "네"}
+    assert "무사" in guard_standardization(dialect, "이번 추석에도 오지 말라고 얘기했잖아요.", entries)[0]
+    assert guard_standardization(dialect, "이번 추석에도 왜 오지 말라고 얘기했잖아요.", entries)[0] == "이번 추석에도 왜 오지 말라고 얘기했잖아요."

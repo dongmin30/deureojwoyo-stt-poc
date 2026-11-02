@@ -7,11 +7,14 @@ echo ============================================
 echo   STT POC 시뮬레이터 종료
 echo ============================================
 
-rem ---- 1. 포트를 점유한 프로세스 종료 (백엔드 8000, 프론트엔드 5173)
+rem ---- 1. 포트를 점유한 우리 서버(python/node)만 종료 (백엔드 8000, 프론트엔드 5173)
+rem      Docker 등 다른 프로그램이 같은 포트를 쓰고 있으면 건드리지 않는다
 for %%P in (8000 5173) do (
     for /f "tokens=5" %%I in ('netstat -ano ^| findstr ":%%P " ^| findstr LISTENING') do (
-        echo [종료] 포트 %%P  PID %%I
-        taskkill /PID %%I /T /F >nul 2>&1
+        tasklist /FI "PID eq %%I" /NH | findstr /I "python.exe node.exe" >nul && (
+            echo [종료] 포트 %%P  PID %%I
+            taskkill /PID %%I /T /F >nul 2>&1
+        ) || echo [건너뜀] 포트 %%P 은 다른 프로그램^(PID %%I^)이 쓰고 있어 끄지 않았습니다.
     )
 )
 
@@ -30,7 +33,7 @@ set LEFT=
 netstat -ano | findstr ":8000 " | findstr LISTENING >nul && set LEFT=1
 netstat -ano | findstr ":5173 " | findstr LISTENING >nul && set LEFT=1
 if defined LEFT (
-    echo [경고] 아직 포트를 사용 중인 프로세스가 있습니다. 관리자 권한으로 다시 실행해 보세요.
+    echo [경고] 아직 포트를 사용 중인 프로세스가 있습니다. 위에 [건너뜀] 이 있으면 다른 프로그램^(예: Docker^)이니 직접 끄세요.
 ) else (
     echo 모두 종료되었습니다.
 )

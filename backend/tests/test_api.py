@@ -11,7 +11,7 @@ from app.config import ConfigError, Settings
 from app.main import create_app
 from tests.conftest import silence, voice_like
 
-BASE_FORM = {"consent": "true", "region": "gyeongsang", "is_elderly": "true"}
+BASE_FORM = {"region": "gyeongsang", "is_elderly": "true"}
 REFERENCE = "할매 밥 뭇나 오늘 정구지 찌짐 해 묵자 병원 예약 할라카는데 우째 해야 되노"
 
 
@@ -25,7 +25,7 @@ def transcribe(client, **extra):
 def test_lookup_endpoints(client):
     regions = client.get("/api/regions").json()
     assert regions[0]["id"] == "none" and any(r["id"] == "gyeongsang" for r in regions)
-    assert [s["id"] for s in client.get("/api/scenarios").json()] == ["hospital", "civil", "parcel"]
+    assert [s["id"] for s in client.get("/api/scenarios").json()] == ["general"]
     docs = client.get("/api/search_docs").json()
     assert set(docs[0]) == {"id", "category", "title"}
     assert client.get("/api/samples").json() == ["demo.wav"]
@@ -50,11 +50,6 @@ def test_status_reports_real_mode(settings):
                     "stt_model": "whisper-1", "llm_model": "claude-x", "auth_required": False, "authed": True}
 
 
-def test_consent_required(client):
-    r = client.post("/api/transcribe", data={**BASE_FORM, "consent": "false", "sample": "demo.wav"})
-    assert r.status_code == 400 and "동의" in r.json()["detail"]
-
-
 def test_audio_or_sample_required(client):
     r = client.post("/api/transcribe", data=BASE_FORM)
     assert r.status_code == 400
@@ -76,7 +71,7 @@ def test_transcribe_upload_response_shape(client, tmp_path):
     with open(path, "rb") as f:
         r = client.post(
             "/api/transcribe",
-            data={**BASE_FORM, "sim": "counsel", "scenario_id": "hospital", "reference": REFERENCE,
+            data={**BASE_FORM, "sim": "counsel", "scenario_id": "general", "reference": REFERENCE,
                   "participant_code": "P01"},
             files={"audio": ("rec.wav", f, "audio/wav")},
         )
@@ -84,7 +79,8 @@ def test_transcribe_upload_response_shape(client, tmp_path):
     body = r.json()
     assert set(body) == {"run_id", "duration_s", "convert_ms", "a", "b", "audio"}
     assert set(body["a"]) == {"text", "ms", "cer"}
-    assert set(body["b"]) == {"raw_text", "dialect_text", "standard_text", "rejected", "ms", "cer", "cer_standard", "steps_ms"}
+    assert set(body["b"]) == {"raw_text", "dialect_text", "standard_text", "rejected", "snapped", "intent", "ms", "cer",
+                              "cer_standard", "steps_ms"}
     assert set(body["b"]["steps_ms"]) == {"preprocess", "stt", "correct"}
     assert body["duration_s"] == pytest.approx(2.5, abs=0.05)
     # mock STT: B(방언 힌트)는 정답과 같고 A 는 틀림 → CER 차이
@@ -114,20 +110,20 @@ def test_transcribe_without_reference_has_null_cer(client):
 
 def test_full_flow_counsel_search_feedback_summary_export(client):
     # 상담: 두 턴 (프론트가 창별 기록을 유지해서 보냄)
-    run1 = transcribe(client, sim="counsel", scenario_id="hospital", participant_code="P02", age_group="70대",
+    run1 = transcribe(client, sim="counsel", scenario_id="general", participant_code="P02", age_group="70대",
                       reference=REFERENCE)
     history_b = [{"role": "assistant", "content": "안녕하세요, 병원 예약 도와드릴게요."}]
-    r = client.post("/api/counsel", json={"run_id": run1["run_id"], "path": "b", "scenario_id": "hospital",
+    r = client.post("/api/counsel", json={"run_id": run1["run_id"], "path": "b", "scenario_id": "general",
                                           "history": history_b})
     assert r.status_code == 200, r.text
     reply1 = r.json()
     assert reply1["user_text"] == run1["b"]["standard_text"] and reply1["reply"]
     history_b += [{"role": "user", "content": reply1["user_text"]}, {"role": "assistant", "content": reply1["reply"]}]
-    run2 = transcribe(client, sim="counsel", scenario_id="hospital")
-    r = client.post("/api/counsel", json={"run_id": run2["run_id"], "path": "b", "scenario_id": "hospital",
+    run2 = transcribe(client, sim="counsel", scenario_id="general")
+    r = client.post("/api/counsel", json={"run_id": run2["run_id"], "path": "b", "scenario_id": "general",
                                           "history": history_b})
     assert "2번째" in r.json()["reply"]
-    r = client.post("/api/counsel", json={"run_id": run1["run_id"], "path": "a", "scenario_id": "hospital",
+    r = client.post("/api/counsel", json={"run_id": run1["run_id"], "path": "a", "scenario_id": "general",
                                           "history": []})
     assert r.json()["user_text"] == run1["a"]["text"]
 
@@ -187,7 +183,7 @@ def test_counsel_errors(client):
     run = transcribe(client)
     r = client.post("/api/counsel", json={"run_id": run["run_id"], "path": "a", "scenario_id": "zzz", "history": []})
     assert r.status_code == 400
-    r = client.post("/api/counsel", json={"run_id": "missing", "path": "a", "scenario_id": "hospital", "history": []})
+    r = client.post("/api/counsel", json={"run_id": "missing", "path": "a", "scenario_id": "general", "history": []})
     assert r.status_code == 404
 
 
@@ -202,7 +198,7 @@ def test_numeric_run_id_accepted(client):
     # 숫자 run_id 도 검증 오류(422)가 아니라 조회 결과(404)로 처리
     assert client.post("/api/feedback", json={"run_id": 123, "target": "a_text", "ok": True}).status_code == 404
     assert client.post("/api/search", json={"run_id": 123, "path": "a"}).status_code == 404
-    r = client.post("/api/counsel", json={"run_id": 123, "path": "a", "scenario_id": "hospital", "history": []})
+    r = client.post("/api/counsel", json={"run_id": 123, "path": "a", "scenario_id": "general", "history": []})
     assert r.status_code == 404
 
 
@@ -222,19 +218,19 @@ def test_frontend_style_request_against_real_data(tmp_path, monkeypatch, setting
     with TestClient(create_app(real)) as c:
         with open(webm, "rb") as f:
             r = c.post("/api/transcribe",
-                       data={"consent": "true", "sim": "counsel", "region": "gyeongsang", "is_elderly": "true",
+                       data={"sim": "counsel", "region": "gyeongsang", "is_elderly": "true",
                              "pre_loudnorm": "true", "pre_vad": "true", "pre_tempo": "true", "pre_denoise": "false",
-                             "scenario_id": "hospital"},
+                             "scenario_id": "general"},
                        files={"audio": ("recording.webm", f, "application/octet-stream")})
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["audio"]["raw_url"].startswith("/api/audio/")
         assert body["duration_s"] > 3
         # 인사말 없이 이전 턴만 (첫 턴이면 빈 목록)
-        r = c.post("/api/counsel", json={"run_id": body["run_id"], "path": "b", "scenario_id": "hospital",
+        r = c.post("/api/counsel", json={"run_id": body["run_id"], "path": "b", "scenario_id": "general",
                                          "history": []})
         assert r.status_code == 200 and r.json()["reply"]
-        r = c.post("/api/counsel", json={"run_id": body["run_id"], "path": "a", "scenario_id": "hospital",
+        r = c.post("/api/counsel", json={"run_id": body["run_id"], "path": "a", "scenario_id": "general",
                                          "history": [{"role": "user", "content": "여보세요"},
                                                      {"role": "assistant", "content": "네, 말씀하세요."}]})
         assert r.status_code == 200

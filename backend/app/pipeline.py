@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import audio
+from .intent import find_vague, strip_vague
 from .llm import LLMProvider
 from .metrics import cer
 from .stt import STTProvider
@@ -28,6 +30,13 @@ class PipelineInput:
     context: str = ""
     reference: str | None = None
     options: audio.PreprocessOptions = field(default_factory=audio.PreprocessOptions)
+    # 발음 보정 모드: 표준어라도 발음이 어눌한 화자 (상황 낱말로 되돌리고, 헷갈리기 쉬운 소리를 같게 봄)
+    unclear_speech: bool = False
+    # 말과 관련 있는 상황 낱말을 찾는 함수 (검색엔진 문서의 제목·키워드). 없으면 상황 낱말 없이 보정
+    vocabulary: Callable[[str], list[str]] | None = None
+    # 말뜻 추정: 앞선 대화와, 말과 관련 있는 주제(문서 제목)를 찾는 함수
+    history: list[dict] = field(default_factory=list)
+    topics: Callable[[str], list[str]] | None = None
 
 
 def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict:
@@ -53,20 +62,42 @@ def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict
         steps["stt"] = _ms(t)
 
         t = time.perf_counter()
+        vocabulary = inp.vocabulary(raw_text) if inp.unclear_speech and inp.vocabulary else None
         corrected = llm.correct(
             raw_text,
             is_elderly=inp.is_elderly,
             region_name=inp.region_name,
             context=inp.context,
             dictionary=inp.dictionary,
+            unclear_speech=inp.unclear_speech,
+            vocabulary=vocabulary,
         )
         steps["correct"] = _ms(t)
+
+        # 두루뭉술한 말이 있을 때만 문맥으로 뜻을 추정한다 (문장은 고치지 않고 추정·확인 질문만 따로)
+        intent = None
+        # 방언 문장도 함께 본다: 사전이 '거시기'를 '그거'로 옮겨도 원래 말을 보여 주도록
+        vague = find_vague(f"{corrected['dialect_text']} {corrected['standard_text']}")
+        if vague:
+            t = time.perf_counter()
+            said = " ".join(h["content"] for h in inp.history if h["role"] == "user")
+            intent = llm.infer_intent(
+                corrected["standard_text"],
+                vague=vague,
+                context=inp.context,
+                history=inp.history,
+                candidates=inp.topics(strip_vague(f"{said} {corrected['standard_text']}")) if inp.topics else [],
+            )
+            steps["intent"] = _ms(t)
         return {
             "raw_text": raw_text,
             "dialect_text": corrected["dialect_text"],
             "standard_text": corrected["standard_text"],
             "rejected": corrected.get("rejected", []),  # 발음이 달라 채택하지 않은 LLM 수정
-            "ms": sum(steps.values()),
+            "snapped": corrected.get("snapped", []),  # 발음 보정 모드에서 상황 낱말로 되돌린 낱말
+            "intent": intent,
+            # A 와 같은 기준(받아 적기까지)으로 비교하도록 말뜻 추정 시간은 steps_ms.intent 로만 따로 둔다
+            "ms": sum(v for k, v in steps.items() if k != "intent"),
             "steps_ms": steps,
         }
 

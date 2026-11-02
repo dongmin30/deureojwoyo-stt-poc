@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { Region } from './api'
 import { Icon } from './parts'
 
-export interface Participant { code: string; age: string; region: string; consent: boolean }
+export interface Participant { code: string; age: string; region: string }
 
 export interface InputParams {
   audio?: Blob
@@ -16,15 +16,20 @@ export interface InputParams {
   preVad: boolean
   preTempo: boolean
   preDenoise: boolean
+  preClarity: boolean
+  unclearSpeech: boolean
 }
 
 const STORAGE_KEY = 'poc.participant'
-const EMPTY: Participant = { code: '', age: '', region: '', consent: false }
+const EMPTY: Participant = { code: '', age: '', region: '' }
 
 export function loadParticipant(): Participant {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return { ...EMPTY, ...JSON.parse(raw) }
+    if (raw) {
+      const { code = '', age = '', region = '' } = JSON.parse(raw) as Partial<Participant>
+      return { code, age, region }
+    }
   } catch { /* storage unavailable */ }
   return EMPTY
 }
@@ -60,25 +65,23 @@ function isAudio(f: File) {
 export default function InputPanel({ participant, onParticipant, regions, samples, busy, onRun, onError, extra }: Props) {
   const [region, setRegion] = useState('none')
   const [isElderly, setIsElderly] = useState(true)
+  const [unclear, setUnclear] = useState(false)
   const [reference, setReference] = useState('')
-  const [pre, setPre] = useState({ loudnorm: false, vad: true, tempo: false, denoise: false })
+  const [pre, setPre] = useState({ loudnorm: false, vad: true, tempo: false, denoise: false, clarity: false })
   const [recording, setRecording] = useState(false)
   const [seconds, setSeconds] = useState(0)
-  const [nudge, setNudge] = useState(false)
   const recRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const timerRef = useRef<number | undefined>(undefined)
   const fileRef = useRef<HTMLInputElement>(null)
-  const consentRef = useRef<HTMLInputElement>(null)
   const paramsRef = useRef<() => InputParams>(() => ({}) as InputParams)
   const runRef = useRef(onRun)
   runRef.current = onRun
 
-  const consent = participant.consent
-
   const base = (): InputParams => ({
     region, isElderly, reference: reference.trim(),
     preLoudnorm: pre.loudnorm, preVad: pre.vad, preTempo: pre.tempo, preDenoise: pre.denoise,
+    preClarity: pre.clarity, unclearSpeech: unclear,
   })
   paramsRef.current = base
 
@@ -87,18 +90,7 @@ export default function InputPanel({ participant, onParticipant, regions, sample
     recRef.current?.stream.getTracks().forEach(t => t.stop())
   }, [])
 
-  const setP = (patch: Partial<Participant>) => {
-    if (patch.consent) setNudge(false)
-    onParticipant({ ...participant, ...patch })
-  }
-
-  /** 동의가 없으면 체크박스를 강조하고 false */
-  function ensureConsent() {
-    if (consent) return true
-    setNudge(true)
-    consentRef.current?.focus()
-    return false
-  }
+  const setP = (patch: Partial<Participant>) => onParticipant({ ...participant, ...patch })
 
   async function startRec() {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
@@ -133,16 +125,16 @@ export default function InputPanel({ participant, onParticipant, regions, sample
 
   function toggleRec() {
     if (recording) recRef.current?.stop()
-    else if (ensureConsent()) void startRec()
+    else void startRec()
   }
 
   function pickFile() {
-    if (ensureConsent()) fileRef.current?.click()
+    fileRef.current?.click()
   }
 
   function onFile(f: File | null) {
     if (fileRef.current) fileRef.current.value = ''  // 같은 파일을 다시 골라도 동작하도록
-    if (!f || !ensureConsent()) return
+    if (!f) return
     onRun({ ...base(), audio: f, audioName: f.name })
   }
 
@@ -181,7 +173,7 @@ export default function InputPanel({ participant, onParticipant, regions, sample
   }, [])
 
   function onSample(name: string) {
-    if (!name || !ensureConsent()) return
+    if (!name) return
     onRun({ ...base(), sample: name })
   }
 
@@ -189,69 +181,89 @@ export default function InputPanel({ participant, onParticipant, regions, sample
 
   return (
     <section className="card input" aria-label="음성 입력">
-      <div className={'consent' + (consent ? ' on' : '') + (nudge ? ' nudge' : '')}>
-        <label>
-          <input ref={consentRef} type="checkbox" checked={consent} onChange={e => setP({ consent: e.target.checked })} />
-          <span>제 음성이 외부 AI 서비스로 전송되는 것에 동의합니다 <span className="req">(필수)</span></span>
-        </label>
-        {nudge && <span className="nudge-msg" role="alert">먼저 여기에 체크해 주세요</span>}
-      </div>
-
-      <div className="opts">
-        <label>화자 지역
-          <select value={region} onChange={e => setRegion(e.target.value)}>
-            {regions.length === 0 && <option value="none">모름/표준어</option>}
-            {regions.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
-        </label>
-        <div className="field">
-          <span>고령자</span>
-          <button type="button" role="switch" aria-checked={isElderly} className={'toggle' + (isElderly ? ' on' : '')}
-            onClick={() => setIsElderly(v => !v)}>
-            <span className="knob" aria-hidden="true" />
-            {isElderly ? '예' : '아니요'}
-          </button>
+      <div className="step">
+        <div className="step-head"><span className="step-no" aria-hidden="true">1</span><h2>누가 말하나요?</h2></div>
+        <div className="opts">
+          <div className="field grow" role="radiogroup" aria-label="화자 지역">
+            <span className="field-lbl">화자 지역</span>
+            <div className="chips">
+              {(regions.length ? regions : [{ id: 'none', name: '모름/표준어', count: 0 }]).map(r => (
+                <button key={r.id} type="button" role="radio" aria-checked={region === r.id}
+                  className={'chip' + (region === r.id ? ' on' : '')} onClick={() => setRegion(r.id)}>
+                  {r.name}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="field">
+            <span className="field-lbl">고령자</span>
+            <button type="button" role="switch" aria-checked={isElderly} className={'toggle' + (isElderly ? ' on' : '')}
+              onClick={() => setIsElderly(v => !v)}>
+              <span className="knob" aria-hidden="true" />
+              {isElderly ? '예' : '아니요'}
+            </button>
+          </div>
+          <div className="field">
+            <span className="field-lbl">발음이 또렷하지 않음</span>
+            <button type="button" role="switch" aria-checked={unclear} className={'toggle' + (unclear ? ' on' : '')}
+              onClick={() => setUnclear(v => !v)}>
+              <span className="knob" aria-hidden="true" />
+              {unclear ? '예' : '아니요'}
+            </button>
+          </div>
+          {extra && <div className="extra">{extra}</div>}
         </div>
-        {extra}
       </div>
 
-      <div className="actions">
-        <button type="button" className={'big rec' + (recording ? ' on' : '')} disabled={busy && !recording}
-          onClick={toggleRec} aria-pressed={recording}>
-          {recording
-            ? <><span className="rec-stop" aria-hidden="true" />녹음 끝내기 <span className="mono">{mmss}</span></>
-            : <><Icon name="mic" size={28} />녹음하기</>}
-        </button>
-        <button type="button" className="big file" disabled={busy || recording} onClick={pickFile}>
-          <Icon name="upload" size={28} />
-          <span className="file-label">음성 파일 올리기<small>또는 여기로 끌어다 놓기</small></span>
-        </button>
-        <input ref={fileRef} className="file-input" type="file" accept=".wav,.mp3,.m4a,.webm,.ogg,.flac,audio/*"
-          aria-label="음성 파일 선택" tabIndex={-1}
-          onChange={e => onFile(e.target.files?.[0] ?? null)} />
+      <div className="step">
+        <div className="step-head"><span className="step-no" aria-hidden="true">2</span><h2>말소리를 넣어 주세요</h2></div>
+        <div className="actions">
+          <button type="button" className={'tile rec' + (recording ? ' on' : '')} disabled={busy && !recording}
+            onClick={toggleRec} aria-pressed={recording}>
+            <span className="tile-ic">{recording ? <span className="rec-stop" aria-hidden="true" /> : <Icon name="mic" size={28} />}</span>
+            <span className="tile-txt">
+              <b>{recording ? <>녹음 끝내기 <span className="mono">{mmss}</span></> : '녹음하기'}</b>
+              <small>{recording ? '말씀이 끝나면 누르세요' : '누르고 말한 뒤 한 번 더 누르세요'}</small>
+            </span>
+          </button>
+          <button type="button" className="tile file" disabled={busy || recording} onClick={pickFile}>
+            <span className="tile-ic"><Icon name="upload" size={28} /></span>
+            <span className="tile-txt">
+              <b>음성 파일 올리기</b>
+              <small>또는 화면 어디에나 끌어다 놓기</small>
+            </span>
+          </button>
+          <input ref={fileRef} className="file-input" type="file" accept=".wav,.mp3,.m4a,.webm,.ogg,.flac,audio/*"
+            aria-label="음성 파일 선택" tabIndex={-1}
+            onChange={e => onFile(e.target.files?.[0] ?? null)} />
+        </div>
+        {samples.length > 0 && (
+          <label className="sample">
+            <span className="sample-lbl"><Icon name="music" size={20} />샘플 음성으로 해 보기</span>
+            <select value="" disabled={busy || recording} onChange={e => onSample(e.target.value)}>
+              <option value="">골라 주세요</option>
+              {samples.map(s => <option key={s}>{s}</option>)}
+            </select>
+          </label>
+        )}
       </div>
       {dragging && (
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-box">
             <Icon name="upload" size={48} />
             <b>여기에 음성 파일을 놓으세요</b>
-            <span>{consent ? '놓으면 바로 분석합니다' : '먼저 위의 동의 체크가 필요합니다'}</span>
+            <span>놓으면 바로 분석합니다</span>
           </div>
         </div>
       )}
-      {recording && <p className="hint center">말씀이 끝나면 "녹음 끝내기"를 누르세요.</p>}
-
-      {samples.length > 0 && (
-        <label className="sample">샘플 음성으로 해 보기
-          <select value="" disabled={busy || recording} onChange={e => onSample(e.target.value)}>
-            <option value="">골라 주세요</option>
-            {samples.map(s => <option key={s}>{s}</option>)}
-          </select>
-        </label>
-      )}
 
       <details className="more">
-        <summary>추가 설정</summary>
+        <summary>
+          <Icon name="sliders" size={20} />
+          <span>추가 설정</span>
+          <small>정답 문장 · 참여자 정보 · 전처리</small>
+          <span className="chev"><Icon name="chevron" size={20} /></span>
+        </summary>
         <div className="more-body">
           <label><span>정답 문장 <small>(적으면 정확도 CER 계산)</small></span>
             <input value={reference} onChange={e => setReference(e.target.value)} placeholder="실제로 말한 문장" />
@@ -276,6 +288,7 @@ export default function InputPanel({ participant, onParticipant, regions, sample
             <label><input type="checkbox" checked={pre.vad} onChange={e => setPre({ ...pre, vad: e.target.checked })} /> 긴 무음 줄이기</label>
             <label><input type="checkbox" checked={pre.tempo} onChange={e => setPre({ ...pre, tempo: e.target.checked })} /> 말 속도 보정</label>
             <label><input type="checkbox" checked={pre.denoise} onChange={e => setPre({ ...pre, denoise: e.target.checked })} /> 잡음 제거</label>
+            <label><input type="checkbox" checked={pre.clarity} onChange={e => setPre({ ...pre, clarity: e.target.checked })} /> 자음 또렷하게 (실험)</label>
           </fieldset>
         </div>
       </details>

@@ -16,6 +16,15 @@ export interface Scenario { id: string; name: string; system_prompt: string; gre
 export interface SearchDocMeta { id: string; category: string; title: string }
 export interface ChatTurn { role: 'user' | 'assistant'; content: string }
 
+/** 두루뭉술한 말('거시기', '그거')의 문맥 추정. 문장은 고치지 않고 가설과 확인 질문만 */
+export interface Intent {
+  vague: string[]
+  guess: string
+  reason: string
+  confidence: '높음' | '중간' | '낮음'
+  question: string
+}
+
 export interface TranscribeResult {
   run_id: number | string
   duration_s: number
@@ -26,10 +35,13 @@ export interface TranscribeResult {
     standard_text: string
     /** LLM 이 제안했지만 발음이 달라(지어낸 말·빠뜨린 말) 채택하지 않은 수정 */
     rejected?: { from: string; to: string; reason: string }[]
+    /** 발음 보정 모드에서 상황 낱말로 되돌린 낱말 (보건서에 → 보건소에) */
+    snapped?: { from: string; to: string }[]
+    intent?: Intent | null
     ms: number
     cer: number | null
     cer_standard: number | null
-    steps_ms: { preprocess: number; stt: number; correct: number }
+    steps_ms: { preprocess: number; stt: number; correct: number; intent?: number }
   }
   convert_ms: number
   audio: { raw_url: string; pre_url: string }
@@ -70,11 +82,15 @@ export interface TranscribeParams {
   participantCode?: string
   ageGroup?: string
   participantRegion?: string
-  consent: boolean
   preLoudnorm: boolean
   preVad: boolean
   preTempo: boolean
   preDenoise: boolean
+  preClarity: boolean
+  /** 표준어지만 발음이 어눌한 화자 */
+  unclearSpeech: boolean
+  /** 상담: 앞선 대화 (두루뭉술한 말의 뜻을 추정하는 근거) */
+  history?: ChatTurn[]
 }
 
 async function parseError(res: Response): Promise<string> {
@@ -127,11 +143,13 @@ export const api = {
     if (p.participantCode) f.append('participant_code', p.participantCode)
     if (p.ageGroup) f.append('age_group', p.ageGroup)
     if (p.participantRegion) f.append('participant_region', p.participantRegion)
-    f.append('consent', String(p.consent))
     f.append('pre_loudnorm', String(p.preLoudnorm))
     f.append('pre_vad', String(p.preVad))
     f.append('pre_tempo', String(p.preTempo))
     f.append('pre_denoise', String(p.preDenoise))
+    f.append('pre_clarity', String(p.preClarity))
+    f.append('unclear_speech', String(p.unclearSpeech))
+    if (p.history?.length) f.append('history', JSON.stringify(p.history))
     return request<TranscribeResult>('/api/transcribe', { method: 'POST', body: f })
   },
 

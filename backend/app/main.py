@@ -27,6 +27,7 @@ from . import audio
 from .config import ConfigError, Settings
 from .db import COLUMN_NAMES, Database
 from .dialect import DialectDict
+from .intent import counsel_hint, parse_history
 from .llm import LLMError, LLMProvider, make_llm
 from .pipeline import PipelineInput, run_pipeline
 from .search import SearchEngine, hit_at_k
@@ -37,6 +38,9 @@ log = logging.getLogger("poc")
 SAMPLE_EXTS = {".wav", ".mp3", ".m4a", ".webm", ".ogg", ".flac"}
 SEARCH_CONTEXT = "사용자가 검색엔진에 찾고 싶은 것을 말로 검색하는 상황 (고령자 복지, 병원·약국, 버스·요금·공과금, 농사·날씨 정보)"
 EMPTY_UTTERANCE = "(음성이 인식되지 않았습니다)"
+# 발음 보정 모드에서 STT 힌트에 넣는 자주 묻는 상황 낱말 (말을 듣기 전이라 관련 낱말을 고를 수 없으므로 고정)
+CLARITY_HINT_WORDS = ["보건소", "주민센터", "기초연금", "예방접종", "병원 예약", "혈압약", "경로당", "노인일자리",
+                      "약국", "택배", "전기요금", "버스"]
 
 
 # 프론트가 run_id 를 숫자로 보내도 받는다
@@ -286,15 +290,15 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
         participant_code: str | None = Form(None),
         age_group: str | None = Form(None),
         participant_region: str | None = Form(None),
-        consent: str | None = Form(None),
         pre_loudnorm: str | None = Form(None),
         pre_vad: str | None = Form(None),
         pre_tempo: str | None = Form(None),
         pre_denoise: str | None = Form(None),
+        pre_clarity: str | None = Form(None),
+        unclear_speech: str | None = Form(None),
+        history: str | None = Form(None),
     ):
         state = st(request)
-        if not _as_bool(consent, False):
-            raise HTTPException(400, "음성이 외부 AI 서비스로 전송되는 것에 동의해야 합니다 (consent=true)")
         if sim not in ("counsel", "search"):
             raise HTTPException(400, "sim 은 counsel 또는 search 여야 합니다")
         if not state.dialect.has_region(region):
@@ -338,8 +342,11 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
                 vad=_as_bool(pre_vad, True),
                 denoise=_as_bool(pre_denoise, False),
                 tempo=_as_bool(pre_tempo, False),
+                clarity=_as_bool(pre_clarity, False),
             )
             elderly = _as_bool(is_elderly, True)
+            unclear = _as_bool(unclear_speech, False)
+            search_engine = state.search
             reference = (reference or "").strip() or None
             inp = PipelineInput(
                 source=source,
@@ -347,11 +354,16 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
                 pre_wav=pre_wav,
                 is_elderly=elderly,
                 region_name=state.dialect.region_name(region),
-                stt_hint=state.dialect.stt_hint(region),
+                stt_hint=state.dialect.stt_hint(region, extra=CLARITY_HINT_WORDS if unclear else None),
                 dictionary=state.dialect.dict_text(region),
                 context=context,
                 reference=reference,
                 options=options,
+                unclear_speech=unclear,
+                vocabulary=search_engine.vocabulary,
+                # 말뜻 추정: 상담은 앞선 대화를 근거로 쓰고, 주제 후보는 검색 문서 제목에서 찾는다
+                history=parse_history(history) if sim == "counsel" else [],
+                topics=lambda text: [d["title"] for d in search_engine.related_docs(text)],
             )
             try:
                 result = run_pipeline(inp, state.stt, state.llm)
@@ -366,6 +378,7 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
                 tmp_path.unlink(missing_ok=True)
 
         a, b = result["a"], result["b"]
+        intent = b["intent"] or {}
         state.db.insert_run({
             "run_id": run_id,
             "participant_code": (participant_code or "").strip() or None,
@@ -375,6 +388,7 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             "scenario_id": scenario_id if sim == "counsel" else None,
             "region": region,
             "is_elderly": int(elderly),
+            "unclear_speech": int(unclear),
             "reference": reference,
             "raw_audio_path": str(raw_wav),
             "pre_audio_path": str(pre_wav),
@@ -384,6 +398,7 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             "pre_vad": int(options.vad),
             "pre_denoise": int(options.denoise),
             "pre_tempo": int(options.tempo),
+            "pre_clarity": int(options.clarity),
             "stt_provider": state.settings.stt_provider,
             "llm_provider": f"{state.settings.llm_provider}:{state.settings.llm_model}",
             "a_text": a["text"],
@@ -398,6 +413,13 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             "b_correct_ms": b["steps_ms"]["correct"],
             "b_cer": b["cer"],
             "b_cer_standard": b["cer_standard"],
+            "b_snapped": json.dumps(b["snapped"], ensure_ascii=False) if b["snapped"] else None,
+            "b_vague": json.dumps(intent["vague"], ensure_ascii=False) if intent else None,
+            "b_intent_guess": intent.get("guess"),
+            "b_intent_reason": intent.get("reason"),
+            "b_intent_confidence": intent.get("confidence"),
+            "b_intent_question": intent.get("question"),
+            "b_intent_ms": b["steps_ms"].get("intent"),
         })
         return {
             "run_id": run_id,
@@ -419,8 +441,15 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             raise HTTPException(400, f"알 수 없는 시나리오입니다: {req.scenario_id}")
         user_text = (run["a_text"] if req.path == "a" else run["b_standard_text"]) or ""
         history = [*req.history, {"role": "user", "content": user_text.strip() or EMPTY_UTTERANCE}]
+        system_prompt = scenario["system_prompt"]
+        if req.path == "b" and run.get("b_vague"):
+            # B 상담사는 두루뭉술한 말의 추정 뜻을 받아, 단정하지 않고 먼저 확인하게 한다
+            system_prompt += counsel_hint({
+                "vague": json.loads(run["b_vague"]), "guess": run["b_intent_guess"] or "",
+                "confidence": run["b_intent_confidence"], "question": run["b_intent_question"],
+            })
         try:
-            reply = state.llm.counsel(scenario["system_prompt"], history)
+            reply = state.llm.counsel(system_prompt, history)
         except LLMError as e:
             raise HTTPException(502, f"상담 답변 생성 실패: {e}") from e
         state.db.update_run(req.run_id, {f"counsel_{req.path}_reply": reply})

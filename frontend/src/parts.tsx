@@ -1,4 +1,4 @@
-import { forwardRef } from 'react'
+import { forwardRef, useEffect, useState } from 'react'
 import type { Seg } from './diff'
 import type { FeedbackTarget } from './api'
 
@@ -34,6 +34,8 @@ const ICONS = {
   spark: <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" />,
   arrow: <path d="M12 5v14m0 0-6-6m6 6 6-6" />,
   upload: <path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
+  chevron: <path d="m6 9 6 6 6-6" />,
+  music: <><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></>,
 }
 
 export function Icon({ name, size = 22 }: { name: keyof typeof ICONS; size?: number }) {
@@ -144,3 +146,38 @@ export const Progress = forwardRef<HTMLParagraphElement, {
     </p>
   )
 })
+
+const systemDark = () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
+const currentDark = () => {
+  const t = document.documentElement.dataset.theme
+  return t ? t === 'dark' : systemDark()
+}
+
+/** 라이트/다크 전환. 선택은 localStorage('theme')에 저장하고, 첫 페인트 전 index.html 스크립트가 복원한다. */
+export function ThemeToggle() {
+  const [dark, setDark] = useState(currentDark)
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
+    if (!mq) return
+    const on = () => setDark(currentDark())
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  function toggle() {
+    const next = dark ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    try { localStorage.setItem('theme', next) } catch { /* 저장 불가여도 이번 화면에는 적용됨 */ }
+    setDark(!dark)
+  }
+  return (
+    <button type="button" className="theme-toggle" onClick={toggle}>
+      <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {dark
+          ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>
+          : <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" />}
+      </svg>
+      {dark ? '라이트 모드' : '다크 모드'}
+    </button>
+  )
+}

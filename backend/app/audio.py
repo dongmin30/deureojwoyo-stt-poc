@@ -17,6 +17,10 @@ log = logging.getLogger(__name__)
 SAMPLE_RATE = 16000
 TEMPO = 1.15
 LOUDNORM_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"
+# 자음 또렷하게(발음 보정 모드, 실험): 80 Hz 아래 웅웅거림을 자르고, 자음이 몰린 2~5 kHz 를 5 dB 올린다.
+# 자음 에너지는 대부분 4 kHz 위아래에 있어(수업 2주차) 발음이 뭉개진 말에서 먼저 묻힌다. 효과는 아직 실측 전.
+# 올린 만큼 큰 소리가 잘리지 않도록 마지막에 리미터를 건다
+CLARITY_FILTER = "highpass=f=80,equalizer=f=3500:t=h:w=3000:g=5,alimiter=limit=0.95"
 
 
 class AudioError(RuntimeError):
@@ -145,9 +149,11 @@ class PreprocessOptions:
     vad: bool = True
     denoise: bool = False
     tempo: bool = False
+    clarity: bool = False
 
     def as_dict(self) -> dict[str, bool]:
-        return {"loudnorm": self.loudnorm, "vad": self.vad, "denoise": self.denoise, "tempo": self.tempo}
+        return {"loudnorm": self.loudnorm, "vad": self.vad, "denoise": self.denoise, "tempo": self.tempo,
+                "clarity": self.clarity}
 
 
 def denoise(samples: np.ndarray, sr: int) -> np.ndarray:
@@ -157,10 +163,15 @@ def denoise(samples: np.ndarray, sr: int) -> np.ndarray:
 
 
 def preprocess(src_wav: Path, dst_wav: Path, opts: PreprocessOptions) -> None:
-    """음량 정규화 → 잡음 제거 → 긴 무음 단축 → 속도 보정 순서로 적용해 dst_wav 에 저장."""
+    """자음 강조 → 음량 정규화 → 잡음 제거 → 긴 무음 단축 → 속도 보정 순서로 적용해 dst_wav 에 저장."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         current = Path(src_wav)
+        if opts.clarity:
+            out = tmp / "clarity.wav"
+            _run_ffmpeg(current, out, CLARITY_FILTER)
+            current = out
+
         if opts.loudnorm:
             out = tmp / "loudnorm.wav"
             _run_ffmpeg(current, out, LOUDNORM_FILTER)

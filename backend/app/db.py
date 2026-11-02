@@ -18,6 +18,7 @@ COLUMNS: list[tuple[str, str]] = [
     ("scenario_id", "TEXT"),
     ("region", "TEXT"),
     ("is_elderly", "INTEGER"),
+    ("unclear_speech", "INTEGER"),  # 발음 보정 모드 (표준어지만 발음이 어눌한 화자)
     ("reference", "TEXT"),
     ("raw_audio_path", "TEXT"),
     ("pre_audio_path", "TEXT"),
@@ -27,6 +28,7 @@ COLUMNS: list[tuple[str, str]] = [
     ("pre_vad", "INTEGER"),
     ("pre_denoise", "INTEGER"),
     ("pre_tempo", "INTEGER"),
+    ("pre_clarity", "INTEGER"),
     ("stt_provider", "TEXT"),
     ("llm_provider", "TEXT"),
     ("a_text", "TEXT"),
@@ -41,6 +43,13 @@ COLUMNS: list[tuple[str, str]] = [
     ("b_correct_ms", "INTEGER"),
     ("b_cer", "REAL"),
     ("b_cer_standard", "REAL"),
+    ("b_snapped", "TEXT"),  # JSON: 상황 낱말로 되돌린 낱말
+    ("b_vague", "TEXT"),  # JSON: 두루뭉술한 표현 ('거시기', '그거' …)
+    ("b_intent_guess", "TEXT"),
+    ("b_intent_reason", "TEXT"),
+    ("b_intent_confidence", "TEXT"),
+    ("b_intent_question", "TEXT"),
+    ("b_intent_ms", "INTEGER"),
     ("counsel_a_reply", "TEXT"),
     ("counsel_b_reply", "TEXT"),
     ("target_doc_id", "TEXT"),

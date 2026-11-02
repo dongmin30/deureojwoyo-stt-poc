@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import AccessGate from './AccessGate'
 import { api } from './api'
 import type {
-  ChatTurn, FeedbackTarget, Region, Scenario, SearchDocMeta, SearchResponse, Status, TranscribeResult,
+  ChatTurn, FeedbackTarget, Intent, Region, Scenario, SearchDocMeta, SearchResponse, Status, TranscribeResult,
 } from './api'
 import { charDiff } from './diff'
 import InputPanel, { loadParticipant, saveParticipant } from './InputPanel'
 import type { InputParams, Participant } from './InputPanel'
 import Summary from './Summary'
-import { Audio, Feedback, Icon, Logo, Progress, STAGES, Segs, SideHead, fbKey, pct, speak } from './parts'
+import { Audio, Feedback, Icon, Logo, Progress, STAGES, Segs, SideHead, ThemeToggle, fbKey, pct, speak } from './parts'
 import type { FbMap, RunId } from './parts'
 
 type Tab = 'counsel' | 'search'
@@ -136,7 +136,6 @@ export default function App() {
     }))
 
   async function run(p: InputParams) {
-    if (!participant.consent) { setError('먼저 음성 전송 동의 체크박스를 눌러 주세요.'); return }
     setError('')
     setBusy(true)
     setStage(0)
@@ -155,8 +154,10 @@ export default function App() {
         participantCode: participant.code || undefined,
         ageGroup: participant.age || undefined,
         participantRegion: participant.region || undefined,
-        consent: participant.consent,
         preLoudnorm: p.preLoudnorm, preVad: p.preVad, preTempo: p.preTempo, preDenoise: p.preDenoise,
+        preClarity: p.preClarity, unclearSpeech: p.unclearSpeech,
+        // 두루뭉술한 말('그거')의 뜻은 앞선 대화로 추정한다 (B 창 기준)
+        history: currentTab === 'counsel' ? toHistory(panesRef.current.b) : undefined,
       })
     } catch (e) {
       window.clearInterval(timer)
@@ -167,7 +168,8 @@ export default function App() {
     window.clearInterval(timer)
     setResults(r => ({ ...r, [currentTab]: result }))
     setStage(STAGES.length)
-    const base = [result.convert_ms, result.b.steps_ms.preprocess, result.b.steps_ms.stt, result.b.steps_ms.correct]
+    const { preprocess, stt, correct, intent = 0 } = result.b.steps_ms
+    const base = [result.convert_ms, preprocess, stt, correct + intent]
     setTimes(base)
     const t0 = performance.now()
     try {
@@ -232,13 +234,8 @@ export default function App() {
   }
 
   const tr = results[tab]
-  const extra = tab === 'counsel' ? (
-    <label>상담 상황
-      <select value={scenarioId} onChange={e => setScenarioId(e.target.value)}>
-        {scenarios.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-      </select>
-    </label>
-  ) : (
+  // 상담 상황은 고르지 않는다: 샘플 발화가 다양해서 종합 상담사 하나(scenarios.json 첫 항목)로 받는다
+  const extra = tab === 'counsel' ? null : (
     <label><span>찾으려던 것 <small>(선택)</small></span>
       <select value={targetDoc} onChange={e => setTargetDoc(e.target.value)}>
         <option value="">선택 안 함</option>
@@ -266,7 +263,13 @@ export default function App() {
           <Progress ref={progressRef} stage={stage} busy={busy} times={times} last={tab === 'counsel' ? '답변' : '검색'} />
         )}
 
-        {!tr && !busy && <p className="empty">녹음하거나 음성 파일을 올리면 결과가 여기에 나옵니다.</p>}
+        {!tr && !busy && (
+          <div className="empty" aria-label="결과 자리">
+            <div className="ghost a"><span className="tag">A</span><b>일반 STT</b><span>그대로 받아 적은 결과</span></div>
+            <div className="ghost b"><span className="tag">B</span><b>개선 방식</b><span>사투리를 보정한 결과</span></div>
+            <p>음성을 넣으면 두 결과가 여기에 나란히 나옵니다.</p>
+          </div>
+        )}
 
         {tr && <Results tr={tr} tab={tab} panes={panes} search={search} fb={fb} onSend={sendFeedback} busy={busy}
           onReset={resetConversation} />}
@@ -295,17 +298,20 @@ function Header({ path, nav, tab, setTab, status }: {
           <a className={onSummary ? 'on' : ''} href="/summary" aria-current={onSummary ? 'page' : undefined}
             onClick={e => { e.preventDefault(); nav('/summary') }}>결과 요약</a>
         </nav>
-        {status && (
-          status.mock
-            ? <span className="status warn">테스트 모드</span>
-            : <span className="status">
-                음성인식: {STT_NAMES[status.stt_provider] ?? status.stt_provider} {status.stt_model}
-                <span className="sep" aria-hidden="true"> · </span>
-                보정: {status.llm_provider === 'mock'
-                  ? '방언 사전 (무료)'
-                  : <>{LLM_NAMES[status.llm_provider] ?? status.llm_provider} {status.llm_model}</>}
-              </span>
-        )}
+        <div className="top-right">
+          {status && (
+            status.mock
+              ? <span className="status warn">테스트 모드</span>
+              : <span className="status">
+                  음성인식: {STT_NAMES[status.stt_provider] ?? status.stt_provider} {status.stt_model}
+                  <span className="sep" aria-hidden="true"> · </span>
+                  보정: {status.llm_provider === 'mock'
+                    ? '방언 사전 (무료)'
+                    : <>{LLM_NAMES[status.llm_provider] ?? status.llm_provider} {status.llm_model}</>}
+                </span>
+          )}
+          <ThemeToggle />
+        </div>
       </div>
     </header>
   )
@@ -337,6 +343,15 @@ function Results({ tr, tab, panes, search, fb, onSend, busy, onReset }: {
                 {d ? <Segs segs={d[k]} kind={k} /> : (k === 'a' ? tr.a.text : tr.b.dialect_text) || '(인식된 내용 없음)'}
               </p>
               {k === 'b' && <p className="std"><b>표준어</b> {tr.b.standard_text}</p>}
+              {k === 'b' && tr.b.intent && <IntentCard intent={tr.b.intent} />}
+              {k === 'b' && !!tr.b.snapped?.length && (
+                <details className="fold">
+                  <summary>발음 보정: {tr.b.snapped.length}곳을 상황 낱말로 맞췄어요</summary>
+                  <ul>
+                    {tr.b.snapped.map((f, i) => <li key={i}><span>{f.from}</span> → <b>{f.to}</b></li>)}
+                  </ul>
+                </details>
+              )}
               {k === 'b' && (
                 <details className="fold"><summary>보정 전 인식 원문</summary><p>{tr.b.raw_text}</p></details>
               )}
@@ -374,6 +389,25 @@ function Results({ tr, tab, panes, search, fb, onSend, busy, onReset }: {
         </div>
       )}
     </>
+  )
+}
+
+function IntentCard({ intent }: { intent: Intent }) {
+  return (
+    <div className="intent" role="note" aria-label="말뜻 추정">
+      <p className="intent-head">
+        <b>말뜻 추정</b>
+        {intent.vague.map(v => <span key={v} className="vague">‘{v}’</span>)}
+        <span className={'conf ' + (intent.confidence === '높음' ? 'hi' : intent.confidence === '중간' ? 'mid' : 'lo')}>
+          확신 {intent.confidence}
+        </span>
+      </p>
+      {intent.guess
+        ? <p className="intent-guess">{intent.guess}</p>
+        : <p className="intent-guess none">근거가 부족해 짐작하지 않았어요</p>}
+      {intent.reason && <p className="intent-reason">근거: {intent.reason}</p>}
+      <p className="intent-q"><b>상담사 확인 질문</b> {intent.question}</p>
+    </div>
   )
 }
 
