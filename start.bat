@@ -13,9 +13,9 @@ where python >nul 2>&1 || (echo [오류] Python 이 설치되어 있지 않거�
 where npm >nul 2>&1 || (echo [오류] Node.js^(npm^) 가 설치되어 있지 않거나 PATH 에 없습니다. & goto :fail)
 
 rem ---- 2. 이미 실행 중인지 확인
-netstat -ano | findstr ":8000 " | findstr LISTENING >nul && (
-    echo [안내] 8000 포트가 이미 사용 중입니다. 먼저 stop.bat 을 실행하세요.
-    echo        stop.bat 으로도 안 꺼지면 다른 프로그램^(예: Docker 컨테이너^)이 8000 을 쓰는 중이니 그 프로그램을 먼저 끄세요.
+netstat -ano | findstr ":8765 " | findstr LISTENING >nul && (
+    echo [안내] 8765 포트가 이미 사용 중입니다. 먼저 stop.bat 을 실행하세요.
+    echo        stop.bat 으로도 안 꺼지면 다른 프로그램^(예: Docker 컨테이너^)이 8765 을 쓰는 중이니 그 프로그램을 먼저 끄세요.
     goto :fail
 )
 netstat -ano | findstr ":5173 " | findstr LISTENING >nul && (
@@ -57,8 +57,8 @@ findstr /b /c:"LLM_PROVIDER=ollama" .env >nul 2>&1 && (
 )
 
 rem ---- 5. 서버 실행 (각각 별도 창)
-echo [실행] 백엔드  : http://127.0.0.1:8000
-start "STT-POC Backend" /D "%~dp0backend" cmd /k python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+echo [실행] 백엔드  : http://127.0.0.1:8765
+start "STT-POC Backend" /D "%~dp0backend" cmd /k python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 echo [실행] 프론트엔드: http://localhost:5173
 start "STT-POC Frontend" /D "%~dp0frontend" cmd /k npm run dev
 
@@ -75,7 +75,7 @@ if !WAIT! GEQ 60 (
 goto :waitloop
 
 :ready
-netstat -ano | findstr ":8000 " | findstr LISTENING >nul || (
+netstat -ano | findstr ":8765 " | findstr LISTENING >nul || (
     echo [경고] 백엔드가 아직 실행되지 않았습니다. "STT-POC Backend" 창의 오류 메시지를 확인하세요.
 )
 start "" http://localhost:5173

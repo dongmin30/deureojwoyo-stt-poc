@@ -42,7 +42,7 @@ export default function Summary() {
             <div className="card kpi">
               <span className="k-label">전체 실행 수</span>
               <span className="k-value">{data.total_runs}</span>
-              <span className="k-sub">상담 {data.by_sim.counsel} · 검색 {data.by_sim.search}</span>
+              <span className="k-sub">상담 {data.by_sim.counsel} · 검색 {data.by_sim.search} · 상담원 화면 {data.by_sim.assist ?? 0}</span>
             </div>
             <div className="card kpi">
               <span className="k-label">인식 "맞아요" 비율</span>

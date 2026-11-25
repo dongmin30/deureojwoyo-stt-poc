@@ -48,6 +48,8 @@ class Settings:
     access_code: str = ""
     # 빌드된 프론트엔드(frontend/dist)가 있으면 백엔드가 같은 주소에서 화면도 내보낸다 (외부 공유 시 주소 하나로 충분)
     frontend_dist: Path | None = None
+    # 사례(유튜브 등) 재녹음과 cases_local.json 을 두는 폴더. 저장소 밖(../음성/사례)이 기본: 목소리는 올리지 않는다
+    cases_audio_dir: Path | None = None
 
     @property
     def audio_dir(self) -> Path:
@@ -75,6 +77,7 @@ class Settings:
             cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
             access_code=os.getenv("ACCESS_CODE", "").strip(),
             frontend_dist=_path_env("FRONTEND_DIST", PROJECT_ROOT / "frontend" / "dist"),
+            cases_audio_dir=_path_env("CASES_AUDIO_DIR", PROJECT_ROOT.parent / "음성" / "사례"),
         )
 
     def validate(self) -> None:

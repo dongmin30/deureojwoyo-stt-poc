@@ -1,6 +1,7 @@
 """SQLite 실행 로그·피드백 저장소."""
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from datetime import datetime
@@ -64,6 +65,15 @@ COLUMNS: list[tuple[str, str]] = [
     ("fb_a_result", "INTEGER"),
     ("fb_b_result", "INTEGER"),
     ("fb_updated_at", "TEXT"),
+    # 상담원 화면 (sim=assist): 사람 상담원 옆에 띄우는 요점·풀이, 사례 채점
+    ("input_mode", "TEXT"),  # audio | text (문장 입력은 듣기 단계를 건너뜀)
+    ("case_id", "TEXT"),
+    ("assist_gist", "TEXT"),
+    ("assist_check", "TEXT"),
+    ("assist_glossary", "TEXT"),  # JSON: [{word, meaning}]
+    ("assist_ms", "INTEGER"),
+    ("score_a", "REAL"),  # 사례 핵심 낱말 적중 비율 (A: 그대로 받아 적은 문장)
+    ("score_b", "REAL"),  # (B: 표준어 문장 + 요점)
 ]
 COLUMN_NAMES = [c for c, _ in COLUMNS]
 
@@ -95,6 +105,9 @@ class Database:
         cols = ",\n  ".join(f"{name} {typ}" for name, typ in COLUMNS)
         with self._connect() as conn:
             conn.execute(f"CREATE TABLE IF NOT EXISTS runs (\n  {cols}\n)")
+            # 워크숍 설문: 익명 (이름·참여자 코드·IP 를 받지 않는다)
+            conn.execute("CREATE TABLE IF NOT EXISTS workshop_survey (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+                         "  created_at TEXT,\n  answers_json TEXT,\n  comment TEXT\n)")
             # 예전 DB 파일에 없는 컬럼이 있으면 추가 (스키마를 바꿔도 기존 로그 유지)
             existing = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
             for name, typ in COLUMNS:
@@ -135,3 +148,14 @@ class Database:
     def set_feedback(self, run_id: str, target: str, ok: bool) -> bool:
         column = FEEDBACK_COLUMNS[target]
         return self.update_run(run_id, {column: int(bool(ok)), "fb_updated_at": now_iso()})
+
+    def insert_survey(self, answers: dict[str, int], comment: str | None) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("INSERT INTO workshop_survey (created_at, answers_json, comment) VALUES (?, ?, ?)",
+                         (now_iso(), json.dumps(answers, ensure_ascii=False), comment))
+
+    def all_surveys(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, created_at, answers_json, comment FROM workshop_survey ORDER BY id").fetchall()
+        return [{"id": r["id"], "created_at": r["created_at"], "answers": json.loads(r["answers_json"]),
+                 "comment": r["comment"]} for r in rows]

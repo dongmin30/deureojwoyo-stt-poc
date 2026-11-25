@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import AccessGate from './AccessGate'
+import Assist from './Assist'
 import { api } from './api'
 import type {
-  ChatTurn, FeedbackTarget, Intent, Region, Scenario, SearchDocMeta, SearchResponse, Status, TranscribeResult,
+  Case, ChatTurn, FeedbackTarget, Intent, Region, Scenario, SearchDocMeta, SearchResponse, Status, TranscribeResult,
 } from './api'
 import { charDiff } from './diff'
 import InputPanel, { loadParticipant, saveParticipant } from './InputPanel'
 import type { InputParams, Participant } from './InputPanel'
 import Summary from './Summary'
+import Workshop, { WorkshopTop } from './Workshop'
+import { WorkshopResults, WorkshopSurvey } from './WorkshopSurvey'
 import { Audio, Feedback, Icon, Logo, Progress, STAGES, Segs, SideHead, ThemeToggle, fbKey, pct, speak } from './parts'
 import type { FbMap, RunId } from './parts'
 
-type Tab = 'counsel' | 'search'
+type Tab = 'counsel' | 'search' | 'assist'
 type Path = 'a' | 'b'
 
 interface Bubble {
@@ -41,6 +44,7 @@ export default function App() {
   const [scenarios, setScenarios] = useState<Scenario[]>([])
   const [docs, setDocs] = useState<SearchDocMeta[]>([])
   const [samples, setSamples] = useState<string[]>([])
+  const [cases, setCases] = useState<Case[]>([])
   const [scenarioId, setScenarioId] = useState('')
   const [targetDoc, setTargetDoc] = useState('')
   const [error, setError] = useState('')
@@ -66,10 +70,13 @@ export default function App() {
 
   // 외부 공유 시 접속 코드: QR/링크의 ?code= 로 자동 통과, 아니면 코드 입력 화면
   const [locked, setLocked] = useState(false)
+  // ?code= 로그인이 끝나기 전에 워크숍 화면이 API 를 부르면 401 이 나므로, 첫 확인이 끝난 뒤에 그린다
+  const [booted, setBooted] = useState(false)
 
   const loadAll = useCallback(() => {
     api.regions().then(setRegions).catch(e => setError(errMsg(e)))
     api.samples().then(setSamples).catch(() => setSamples([]))
+    api.cases().then(setCases).catch(() => setCases([]))
     api.searchDocs().then(setDocs).catch(e => setError(errMsg(e)))
     api.scenarios().then(s => { setScenarios(s); if (s[0]) setScenarioId(s[0].id) }).catch(e => setError(errMsg(e)))
   }, [])
@@ -84,6 +91,7 @@ export default function App() {
     }
     const s = await api.status().catch(() => null)
     setStatus(s)
+    setBooted(true)
     if (s?.auth_required && !s.authed) { setLocked(true); return }
     setLocked(false)
     loadAll()
@@ -225,12 +233,47 @@ export default function App() {
     </>
   )
 
+  // 워크숍 실습 화면: 참가자 휴대폰용이라 상단 탭·기술 용어 없이 따로 보여 준다 (?code= 통과는 위 boot 가 경로와 무관하게 처리)
+  if (path === '/workshop' || path.startsWith('/workshop/')) {
+    const wsTop = <WorkshopTop mock={!!status?.mock} />
+    if (locked) return <>{wsTop}<AccessGate onPass={() => void boot()} /></>
+    if (!booted) {
+      return <>{wsTop}<main className="page ws-page"><p className="ws-wait" role="status"><span className="spinner" aria-hidden="true" />불러오는 중…</p></main></>
+    }
+    const page = path === '/workshop/survey' ? <WorkshopSurvey nav={nav} />
+      : path === '/workshop/results' ? <WorkshopResults />
+        : <Workshop nav={nav} />
+    return <>{wsTop}<main className="page ws-page">{page}</main></>
+  }
+
   if (locked) {
     return <>{top}<AccessGate onPass={() => void boot()} /></>
   }
 
   if (path === '/summary') {
     return <>{top}<main className="page"><Summary /></main></>
+  }
+
+  const errorBox = error && (
+    <div className="error" role="alert">
+      <Icon name="alert" />
+      <span>{error}</span>
+      <button className="x" onClick={() => setError('')} aria-label="닫기">×</button>
+    </div>
+  )
+
+  if (tab === 'assist') {
+    // 사람 상담원 화면: 같은 말을 '소리만 듣기'와 '들어줘요 화면'으로 비교 (사례 영상 목록 포함)
+    return (
+      <>
+        {top}
+        <main className="page">
+          {errorBox}
+          <Assist cases={cases} regions={regions} samples={samples} participant={participant}
+            onParticipant={updateParticipant} onError={setError} />
+        </main>
+      </>
+    )
   }
 
   const tr = results[tab]
@@ -248,13 +291,7 @@ export default function App() {
     <>
       {top}
       <main className="page">
-        {error && (
-          <div className="error" role="alert">
-            <Icon name="alert" />
-            <span>{error}</span>
-            <button className="x" onClick={() => setError('')} aria-label="닫기">×</button>
-          </div>
-        )}
+        {errorBox}
 
         <InputPanel participant={participant} onParticipant={updateParticipant} regions={regions} samples={samples}
           busy={busy} onRun={run} onError={setError} extra={extra} />
@@ -295,8 +332,11 @@ function Header({ path, nav, tab, setTab, status }: {
             onClick={() => go('counsel')}>AI 상담사</button>
           <button className={!onSummary && tab === 'search' ? 'on' : ''} aria-current={!onSummary && tab === 'search' ? 'page' : undefined}
             onClick={() => go('search')}>검색엔진</button>
+          <button className={!onSummary && tab === 'assist' ? 'on' : ''} aria-current={!onSummary && tab === 'assist' ? 'page' : undefined}
+            onClick={() => go('assist')}>상담원 화면</button>
           <a className={onSummary ? 'on' : ''} href="/summary" aria-current={onSummary ? 'page' : undefined}
             onClick={e => { e.preventDefault(); nav('/summary') }}>결과 요약</a>
+          <a href="/workshop" onClick={e => { e.preventDefault(); nav('/workshop'); window.scrollTo(0, 0) }}>워크숍 실습</a>
         </nav>
         <div className="top-right">
           {status && (
@@ -372,7 +412,7 @@ function Results({ tr, tab, panes, search, fb, onSend, busy, onReset }: {
                   {k === 'b' && tr.b.cer_standard != null && <span> (표준어 기준 {pct(tr.b.cer_standard)})</span>}
                 </p>
               )}
-              <Audio label={k === 'a' ? '원본 소리' : '전처리 후 소리'} src={k === 'a' ? tr.audio.raw_url : tr.audio.pre_url} />
+              {tr.audio && <Audio label={k === 'a' ? '원본 소리' : '전처리 후 소리'} src={k === 'a' ? tr.audio.raw_url : tr.audio.pre_url} />}
               <Feedback runId={tr.run_id} target={k === 'a' ? 'a_text' : 'b_text'}
                 labels={['제가 한 말이 맞아요', '아니에요']} fb={fb} onSend={onSend} />
             </div>

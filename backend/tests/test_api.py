@@ -77,7 +77,7 @@ def test_transcribe_upload_response_shape(client, tmp_path):
         )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"run_id", "duration_s", "convert_ms", "a", "b", "audio"}
+    assert set(body) == {"run_id", "duration_s", "convert_ms", "input_mode", "a", "b", "assist", "score", "audio"}
     assert set(body["a"]) == {"text", "ms", "cer"}
     assert set(body["b"]) == {"raw_text", "dialect_text", "standard_text", "rejected", "snapped", "intent", "ms", "cer",
                               "cer_standard", "steps_ms"}
@@ -148,7 +148,7 @@ def test_full_flow_counsel_search_feedback_summary_export(client):
     assert fb(run1["run_id"], "x", True).status_code == 422
 
     s = client.get("/api/summary").json()
-    assert s["total_runs"] == 3 and s["by_sim"] == {"counsel": 2, "search": 1}
+    assert s["total_runs"] == 3 and s["by_sim"] == {"counsel": 2, "search": 1, "assist": 0}
     assert s["a"]["text_ok_rate"] == 0.0 and s["a"]["text_fb_n"] == 1
     assert s["b"]["text_ok_rate"] == 1.0 and s["b"]["text_fb_n"] == 2
     assert s["a"]["result_ok_rate"] == 0.0 and s["b"]["result_ok_rate"] == 1.0

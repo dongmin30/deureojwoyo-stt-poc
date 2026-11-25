@@ -20,9 +20,9 @@ def _ms(start: float) -> int:
 
 @dataclass
 class PipelineInput:
-    source: Path          # 업로드/샘플 원본 (아무 포맷)
-    raw_wav: Path         # 16k 모노 wav 저장 위치
-    pre_wav: Path         # 전처리본 저장 위치
+    source: Path | None   # 업로드/샘플 원본 (아무 포맷). 문장 입력(text)이면 None
+    raw_wav: Path | None  # 16k 모노 wav 저장 위치
+    pre_wav: Path | None  # 전처리본 저장 위치
     is_elderly: bool = True
     region_name: str = "모름/표준어"
     stt_hint: str = ""
@@ -37,29 +37,39 @@ class PipelineInput:
     # 말뜻 추정: 앞선 대화와, 말과 관련 있는 주제(문서 제목)를 찾는 함수
     history: list[dict] = field(default_factory=list)
     topics: Callable[[str], list[str]] | None = None
+    # 문장 입력: 소리 대신 '받아 적었다 치고' 문장을 넣는다 (사례 대사를 녹음 전에 시험할 때). 듣기 단계는 건너뛴다
+    text: str | None = None
 
 
 def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict:
-    # [공통] 16 kHz · 16 bit · 모노 변환
-    t0 = time.perf_counter()
-    audio.convert_to_wav(inp.source, inp.raw_wav)
-    convert_ms = _ms(t0)
-    duration = audio.duration_s(inp.raw_wav)
+    text_mode = inp.text is not None
+    convert_ms, duration = 0, 0.0
+    if not text_mode:
+        # [공통] 16 kHz · 16 bit · 모노 변환
+        t0 = time.perf_counter()
+        audio.convert_to_wav(inp.source, inp.raw_wav)
+        convert_ms = _ms(t0)
+        duration = audio.duration_s(inp.raw_wav)
 
     def path_a() -> dict:
+        if text_mode:
+            return {"text": inp.text.strip(), "ms": 0}
         t = time.perf_counter()
         text = stt.transcribe(inp.raw_wav)
         return {"text": text, "ms": _ms(t)}
 
     def path_b() -> dict:
-        steps = {}
-        t = time.perf_counter()
-        audio.preprocess(inp.raw_wav, inp.pre_wav, inp.options)
-        steps["preprocess"] = _ms(t)
+        steps = {"preprocess": 0, "stt": 0}
+        if text_mode:
+            raw_text = inp.text.strip()
+        else:
+            t = time.perf_counter()
+            audio.preprocess(inp.raw_wav, inp.pre_wav, inp.options)
+            steps["preprocess"] = _ms(t)
 
-        t = time.perf_counter()
-        raw_text = stt.transcribe(inp.pre_wav, prompt=inp.stt_hint or None)
-        steps["stt"] = _ms(t)
+            t = time.perf_counter()
+            raw_text = stt.transcribe(inp.pre_wav, prompt=inp.stt_hint or None)
+            steps["stt"] = _ms(t)
 
         t = time.perf_counter()
         vocabulary = inp.vocabulary(raw_text) if inp.unclear_speech and inp.vocabulary else None
@@ -109,4 +119,4 @@ def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict
     a["cer"] = cer(inp.reference, a["text"])
     b["cer"] = cer(inp.reference, b["dialect_text"])
     b["cer_standard"] = cer(inp.reference, b["standard_text"])
-    return {"duration_s": duration, "convert_ms": convert_ms, "a": a, "b": b}
+    return {"duration_s": duration, "convert_ms": convert_ms, "a": a, "b": b, "input_mode": "text" if text_mode else "audio"}

@@ -1,4 +1,4 @@
-"""FastAPI 앱: 실행 명령 `cd backend && uvicorn app.main:app --reload --port 8000`"""
+"""FastAPI 앱: 실행 명령 `cd backend && uvicorn app.main:app --reload --port 8765`"""
 from __future__ import annotations
 
 import csv
@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import secrets
+import subprocess
 import tempfile
 import threading
 import time
@@ -16,14 +17,16 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, BeforeValidator
+from starlette.concurrency import run_in_threadpool
 
 from . import audio
+from .assist import case_audio_path, glossary, keyword_score, load_cases, public_case
 from .config import ConfigError, Settings
 from .db import COLUMN_NAMES, Database
 from .dialect import DialectDict
@@ -32,12 +35,16 @@ from .llm import LLMError, LLMProvider, make_llm
 from .pipeline import PipelineInput, run_pipeline
 from .search import SearchEngine, hit_at_k
 from .stt import STTError, STTProvider, make_stt
+from .workshop import MAX_UPLOAD_BYTES, OPTION_KEYS, WorkshopError, WorkshopStore, is_local_request
 
 log = logging.getLogger("poc")
 
 SAMPLE_EXTS = {".wav", ".mp3", ".m4a", ".webm", ".ogg", ".flac"}
 SEARCH_CONTEXT = "사용자가 검색엔진에 찾고 싶은 것을 말로 검색하는 상황 (고령자 복지, 병원·약국, 버스·요금·공과금, 농사·날씨 정보)"
 EMPTY_UTTERANCE = "(음성이 인식되지 않았습니다)"
+SIMS = ("counsel", "search", "assist")
+ASSIST_CONTEXT = "사람 상담원이 어르신의 전화를 받는 상황 (생활 민원·택배·병원·복지·안부 등 무엇이든)"
+MAX_TEXT_CHARS = 500  # 문장 입력 길이 제한
 # 발음 보정 모드에서 STT 힌트에 넣는 자주 묻는 상황 낱말 (말을 듣기 전이라 관련 낱말을 고를 수 없으므로 고정)
 CLARITY_HINT_WORDS = ["보건소", "주민센터", "기초연금", "예방접종", "병원 예약", "혈압약", "경로당", "노인일자리",
                       "약국", "택배", "전기요금", "버스"]
@@ -80,6 +87,11 @@ class FeedbackRequest(BaseModel):
     ok: bool
 
 
+class SurveyRequest(BaseModel):
+    answers: dict[str, Any]  # 1~5 정수인지는 WorkshopStore.validate_survey 가 쉬운 말로 알려 주며 검사
+    comment: str | None = None
+
+
 class AppState:
     def __init__(self, settings: Settings, stt: STTProvider | None = None, llm: LLMProvider | None = None):
         settings.validate()
@@ -91,11 +103,19 @@ class AppState:
         self.scenarios = _load_json(settings.data_dir / "scenarios.json")
         self.docs = _load_json(settings.data_dir / "search_docs.json")
         self.search = SearchEngine(self.docs)
+        # 상담원 화면용 사례 목록 (data/cases.json + 녹음 폴더의 cases_local.json)
+        self.cases = load_cases(settings.data_dir, settings.cases_audio_dir)
         self.stt = stt or make_stt(settings)
         self.llm = llm or make_llm(settings)
+        # 워크숍 실습 (소리 손질만 비교). 참가자 녹음은 storage/workshop 에 30분만 둔다
+        self.workshop = WorkshopStore(settings.storage_dir / "workshop", self.stt,
+                                      _load_json(settings.data_dir / "workshop.json"))
 
     def scenario(self, scenario_id: str | None) -> dict | None:
         return next((s for s in self.scenarios if s["id"] == scenario_id), None)
+
+    def case(self, case_id: str | None) -> dict | None:
+        return next((c for c in self.cases if c["id"] == case_id), None)
 
     def list_samples(self) -> list[str]:
         d = self.settings.samples_dir
@@ -115,6 +135,15 @@ def _as_bool(value: str | None, default: bool) -> bool:
     return value.strip().lower() in ("true", "1", "yes", "on", "y")
 
 
+def _as_flag(value) -> bool:
+    """JSON 의 true/1 과 폼의 'true'/'1'/'on' 을 모두 받는다. 없으면 꺼짐."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return _as_bool(value if isinstance(value, str) else None, False)
+
+
 def _safe_code(code: str | None) -> str:
     cleaned = re.sub(r"[^0-9A-Za-z가-힣_-]", "", code or "")[:20]
     return cleaned or "anon"
@@ -123,6 +152,16 @@ def _safe_code(code: str | None) -> str:
 def _rate(values: list) -> float | None:
     vals = [v for v in values if v is not None]
     return round(sum(vals) / len(vals), 4) if vals else None
+
+
+def csv_safe(v) -> str:
+    """엑셀이 수식으로 읽지 않도록 (=, +, -, @, 탭, CR 로 시작하는 칸). 문장 입력·AI 요점은 사용자가 조작할 수 있다."""
+    v = "" if v is None else str(v)
+    return "'" + v if v[:1] in ("=", "+", "-", "@", chr(9), chr(13)) else v
+
+
+def _ratio(score: dict | None) -> float | None:
+    return None if not score else round(score["hit"] / score["total"], 4)
 
 
 def _n(values: list) -> int:
@@ -146,7 +185,7 @@ def summarize(rows: list[dict]) -> dict:
             out["avg_cer_standard"] = _rate(std)
         return out
 
-    by_sim = {"counsel": 0, "search": 0}
+    by_sim = {sim: 0 for sim in SIMS}
     for r in rows:
         if r["sim"] in by_sim:
             by_sim[r["sim"]] += 1
@@ -267,6 +306,20 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
     def samples(request: Request):
         return st(request).list_samples()
 
+    @app.get("/api/cases")
+    def cases(request: Request):
+        state = st(request)
+        return [public_case(c, state.settings.cases_audio_dir) for c in state.cases]
+
+    @app.get("/api/cases/{case_id}/audio")
+    def case_audio(case_id: str, request: Request):
+        state = st(request)
+        case = state.case(case_id)
+        path = case_audio_path(case, state.settings.cases_audio_dir) if case else None
+        if not path:
+            raise HTTPException(404, "이 사례에는 녹음 파일이 없습니다")
+        return FileResponse(path)
+
     @app.get("/api/audio/{filename}")
     def get_audio(filename: str, request: Request):
         audio_dir = st(request).settings.audio_dir
@@ -297,10 +350,15 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
         pre_clarity: str | None = Form(None),
         unclear_speech: str | None = Form(None),
         history: str | None = Form(None),
+        text: str | None = Form(None),
+        case_id: str | None = Form(None),
     ):
         state = st(request)
-        if sim not in ("counsel", "search"):
-            raise HTTPException(400, "sim 은 counsel 또는 search 여야 합니다")
+        if sim not in SIMS:
+            raise HTTPException(400, f"sim 은 {' / '.join(SIMS)} 중 하나여야 합니다")
+        case = state.case(case_id) if case_id else None
+        if case_id and not case:
+            raise HTTPException(400, f"알 수 없는 사례입니다: {case_id}")
         if not state.dialect.has_region(region):
             raise HTTPException(400, f"알 수 없는 지역입니다: {region}")
         scenario = state.scenario(scenario_id)
@@ -308,13 +366,23 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             raise HTTPException(400, f"알 수 없는 시나리오입니다: {scenario_id}")
 
         has_upload = audio_file is not None and bool(audio_file.filename)
-        if not has_upload and not sample:
-            raise HTTPException(400, "audio 파일 또는 sample 이름 중 하나가 필요합니다")
+        # 입력 순서: 올린 소리 > 샘플 > 직접 넣은 문장 > 사례 녹음 > 사례 대사(문장)
+        case_wav = case_audio_path(case, state.settings.cases_audio_dir) if case else None
+        text = (text or "").strip() or None
+        if has_upload or sample:
+            text = None
+        elif not text and not case_wav and case and case["caller_line"].strip():
+            text = case["caller_line"].strip()
+        if text is not None and len(text) > MAX_TEXT_CHARS:
+            raise HTTPException(400, f"문장은 {MAX_TEXT_CHARS}자까지 넣을 수 있습니다")
+        if not has_upload and not sample and not text and not case_wav:
+            raise HTTPException(400, "audio 파일, sample 이름, 문장(text), 사례(case_id) 중 하나가 필요합니다")
+        text_mode = text is not None
 
         run_id = uuid.uuid4().hex[:12]
         prefix = f"{datetime.now():%Y%m%d}_{_safe_code(participant_code)}_{run_id}"
-        raw_wav = state.settings.audio_dir / f"{prefix}_raw.wav"
-        pre_wav = state.settings.audio_dir / f"{prefix}_pre.wav"
+        raw_wav = None if text_mode else state.settings.audio_dir / f"{prefix}_raw.wav"
+        pre_wav = None if text_mode else state.settings.audio_dir / f"{prefix}_pre.wav"
 
         tmp_path: Path | None = None
         try:
@@ -327,12 +395,16 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
                         f.write(chunk)
                     tmp_path = Path(f.name)
                 source = tmp_path
-            else:
+            elif sample:
                 if sample not in state.list_samples():
                     raise HTTPException(400, f"samples 폴더에 없는 파일입니다: {sample}")
                 source = state.settings.samples_dir / sample
+            else:
+                source = case_wav  # 문장 입력이면 None
 
-            if sim == "counsel":
+            if sim == "assist":
+                context = ASSIST_CONTEXT + (f". 사례 상황: {case['situation']}" if case and case["situation"] else "")
+            elif sim == "counsel":
                 context = f"상담 시나리오: {scenario['name']}. 사용자가 상담사에게 전화로 말하는 상황" if scenario else "상담사와 대화하는 상황"
             else:
                 context = SEARCH_CONTEXT
@@ -362,8 +434,9 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
                 unclear_speech=unclear,
                 vocabulary=search_engine.vocabulary,
                 # 말뜻 추정: 상담은 앞선 대화를 근거로 쓰고, 주제 후보는 검색 문서 제목에서 찾는다
-                history=parse_history(history) if sim == "counsel" else [],
-                topics=lambda text: [d["title"] for d in search_engine.related_docs(text)],
+                history=parse_history(history) if sim in ("counsel", "assist") else [],
+                topics=lambda t: [d["title"] for d in search_engine.related_docs(t)],
+                text=text,
             )
             try:
                 result = run_pipeline(inp, state.stt, state.llm)
@@ -379,6 +452,23 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
 
         a, b = result["a"], result["b"]
         intent = b["intent"] or {}
+
+        # 상담원 화면: 사투리 낱말 풀이(사전, 결정적) + 한 줄 요점·확인 질문(AI)
+        assist = None
+        score = None
+        if sim == "assist":
+            t = time.perf_counter()
+            helper = state.llm.assist(b["dialect_text"], b["standard_text"], context=inp.context, history=inp.history)
+            assist = {
+                "glossary": glossary(b["dialect_text"], state.dialect.entries(region)),
+                "gist": helper["gist"],
+                "check": helper["check"],
+                "ms": int(round((time.perf_counter() - t) * 1000)),
+            }
+        if case and case["keywords"]:
+            # 정답 핵심 낱말이 상담원 눈앞 문장에 있나: A 는 그대로 받아 적은 문장, B 는 표준어 문장 + 요점
+            b_view = f"{b['standard_text']} {(assist or {}).get('gist', '')}"
+            score = {"a": keyword_score(a["text"], case["keywords"]), "b": keyword_score(b_view, case["keywords"])}
         state.db.insert_run({
             "run_id": run_id,
             "participant_code": (participant_code or "").strip() or None,
@@ -390,8 +480,8 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             "is_elderly": int(elderly),
             "unclear_speech": int(unclear),
             "reference": reference,
-            "raw_audio_path": str(raw_wav),
-            "pre_audio_path": str(pre_wav),
+            "raw_audio_path": str(raw_wav) if raw_wav else None,
+            "pre_audio_path": str(pre_wav) if pre_wav else None,
             "duration_s": result["duration_s"],
             "convert_ms": result["convert_ms"],
             "pre_loudnorm": int(options.loudnorm),
@@ -420,14 +510,25 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             "b_intent_confidence": intent.get("confidence"),
             "b_intent_question": intent.get("question"),
             "b_intent_ms": b["steps_ms"].get("intent"),
+            "input_mode": result["input_mode"],
+            "case_id": case["id"] if case else None,
+            "assist_gist": assist["gist"] if assist else None,
+            "assist_check": assist["check"] if assist else None,
+            "assist_glossary": json.dumps(assist["glossary"], ensure_ascii=False) if assist else None,
+            "assist_ms": assist["ms"] if assist else None,
+            "score_a": _ratio(score["a"]) if score else None,
+            "score_b": _ratio(score["b"]) if score else None,
         })
         return {
             "run_id": run_id,
             "duration_s": result["duration_s"],
             "convert_ms": result["convert_ms"],
+            "input_mode": result["input_mode"],
             "a": a,
             "b": b,
-            "audio": {"raw_url": f"/api/audio/{raw_wav.name}", "pre_url": f"/api/audio/{pre_wav.name}"},
+            "assist": assist,
+            "score": score,
+            "audio": None if text_mode else {"raw_url": f"/api/audio/{raw_wav.name}", "pre_url": f"/api/audio/{pre_wav.name}"},
         }
 
     # ------------------------------------------------------------ 상담 / 검색
@@ -489,7 +590,7 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
         buf = io.StringIO()
         writer = csv.DictWriter(buf, fieldnames=COLUMN_NAMES, lineterminator="\r\n")
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({k: csv_safe(v) if isinstance(v, str) else v for k, v in r.items()} for r in rows)
         data = "﻿" + buf.getvalue()
         filename = f"poc_runs_{datetime.now():%Y%m%d_%H%M}.csv"
         return Response(
@@ -497,6 +598,91 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
+
+    # ------------------------------------------------------------ 워크숍 실습 (소리 손질만 비교, 문맥 보정 없음)
+
+    @app.get("/api/workshop/config")
+    def workshop_config(request: Request):
+        return st(request).workshop.public_config()
+
+    @app.post("/api/workshop/take")
+    def workshop_take(
+        request: Request,
+        audio_file: UploadFile = File(..., alias="audio"),
+        sentence_id: str | None = Form(None),
+    ):
+        state = st(request)
+        suffix = Path(audio_file.filename or "").suffix.lower()
+        if not re.fullmatch(r"\.[0-9a-z]{1,5}", suffix):
+            suffix = ".bin"
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix, dir=state.settings.storage_dir / "tmp") as f:
+                tmp_path = Path(f.name)
+                size = 0
+                while chunk := audio_file.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        raise HTTPException(400, "녹음 파일이 너무 커요 (8MB까지). 조금 짧게 다시 녹음해 주세요.")
+                    f.write(chunk)
+            return state.workshop.add_take(tmp_path, (sentence_id or "").strip() or None)
+        except WorkshopError as e:
+            raise HTTPException(e.status, e.message) from e
+        finally:
+            if tmp_path:
+                tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/workshop/try")
+    async def workshop_try(request: Request):
+        state = st(request)
+        if request.headers.get("content-type", "").startswith("application/json"):
+            try:
+                body = await request.json()
+            except ValueError as e:
+                raise HTTPException(400, "요청 내용을 읽지 못했어요. 화면을 새로고침해 주세요.") from e
+            if not isinstance(body, dict):
+                raise HTTPException(400, "요청 내용을 읽지 못했어요. 화면을 새로고침해 주세요.")
+        else:
+            body = dict(await request.form())
+        options = {k: _as_flag(body.get(k)) for k in OPTION_KEYS}
+        sentence_id = body.get("sentence_id")
+        try:
+            # 받아쓰기는 오래 걸리는 동기 작업이라 스레드에서 돌린다 (다른 참가자 요청을 막지 않도록)
+            return await run_in_threadpool(
+                state.workshop.try_options, str(body.get("take_id") or ""), str(body.get("condition") or "clean"),
+                options, str(sentence_id) if sentence_id else None,
+            )
+        except WorkshopError as e:
+            raise HTTPException(e.status, e.message) from e
+        except (audio.AudioError, subprocess.CalledProcessError) as e:
+            raise HTTPException(400, "소리를 손질하지 못했어요. 다시 녹음해 주세요.") from e
+        except STTError as e:
+            raise HTTPException(502, "받아쓰기에 실패했어요. 잠시 뒤 다시 눌러 주세요.") from e
+
+    @app.get("/api/workshop/audio/{name}")
+    def workshop_audio(name: str, request: Request):
+        root = st(request).workshop.root.resolve()
+        path = (root / name).resolve()
+        if path.parent != root or not path.is_file():
+            raise HTTPException(404, "소리 파일을 찾을 수 없어요 (30분이 지나 지워졌을 수 있어요)")
+        return FileResponse(path, media_type="audio/wav")
+
+    @app.post("/api/workshop/survey")
+    def workshop_survey(req: SurveyRequest, request: Request):
+        state = st(request)
+        try:
+            answers, comment = state.workshop.validate_survey(req.answers, req.comment)
+        except WorkshopError as e:
+            raise HTTPException(e.status, e.message) from e
+        state.db.insert_survey(answers, comment)
+        return {"ok": True}
+
+    @app.get("/api/workshop/survey/results")
+    def workshop_survey_results(request: Request):
+        if not is_local_request(request.client.host if request.client else None, request.headers):
+            raise HTTPException(403, "설문 결과는 진행자 PC에서만 볼 수 있어요.")
+        state = st(request)
+        return state.workshop.survey_results(state.db.all_surveys())
 
     # ------------------------------------------------------------ 화면 (빌드된 프론트엔드)
     # frontend/dist 가 있으면 API 와 같은 주소에서 화면을 내보낸다. 외부 공유(터널) 때 주소 하나로 끝난다.

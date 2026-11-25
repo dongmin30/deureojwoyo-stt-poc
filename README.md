@@ -192,20 +192,20 @@ LLM 보정 "그 집 **할아버지**는 … 얼굴이 둥글둥글하게 생겼�
 **Windows 한 번에 실행/종료** — 프로젝트 폴더에서 더블클릭:
 
 - `start.bat`: 처음 실행이면 패키지를 설치하고, 백엔드·프론트엔드를 각각 새 창으로 띄운 뒤 브라우저를 연다.
-  `.env`가 없으면 그 실행에 한해 mock 모드로 뜬다. 포트 8000/5173이 이미 쓰이고 있으면 시작하지 않는다.
-- `stop.bat`: 8000/5173 포트를 쓰는 프로세스와 서버 창을 모두 닫는다.
+  `.env`가 없으면 그 실행에 한해 mock 모드로 뜬다. 포트 8765/5173이 이미 쓰이고 있으면 시작하지 않는다.
+- `stop.bat`: 8765/5173 포트를 쓰는 프로세스와 서버 창을 모두 닫는다.
 
 직접 실행하려면 터미널 두 개에서 각각:
 
 ```bash
-# 백엔드 (http://localhost:8000)
-cd backend && uvicorn app.main:app --reload --port 8000
+# 백엔드 (http://localhost:8765)
+cd backend && uvicorn app.main:app --reload --port 8765
 
 # 프론트엔드 (http://localhost:5173)
 cd frontend && npm install && npm run dev
 ```
 
-브라우저에서 **http://localhost:5173** 접속. 프론트 개발 서버가 `/api` 요청을 백엔드(8000)로 넘긴다.
+브라우저에서 **http://localhost:5173** 접속. 프론트 개발 서버가 `/api` 요청을 백엔드(8765)로 넘긴다.
 결과 요약 페이지는 **http://localhost:5173/summary**.
 
 테스트:
@@ -234,6 +234,63 @@ python -m pytest backend/tests -q
 
 저장 위치: 음성 `storage/audio/날짜_참여자코드_runid_{raw|pre}.wav` (코드가 없으면 `anon`), 로그 `storage/poc.db` (`runs` 테이블).
 
+## 4-1. 상담원 화면 · 사례 영상 테스트
+
+**보여 주려는 것**: 유튜브의 '상담원이 사투리를 못 알아듣는' 영상처럼 사람 상담원이 귀로만 듣고 엉뚱하게 응대하는 상황을,
+들어줘요 화면을 옆에 띄우면 한 번에 알아듣는다는 것.
+
+상단 **상담원 화면** 탭을 열면 같은 어르신 말이 두 칸으로 나온다.
+
+| 왼쪽: 시스템 없이 | 오른쪽: 들어줘요 사용 |
+|---|---|
+| 어르신 목소리(소리만), 영상 속 상담원의 잘못된 반응, 일반 받아쓰기 자막만 붙였을 때(접어 둠) | 받아 적은 말(사투리 낱말 위에 뜻), **표준어 문장**, 요점(AI), 사투리 풀이, 확인 질문, "AI가 만든 것" 표시 |
+
+- 사투리 풀이는 방언 사전에서 찾은 것(지어내지 않음), 요점·확인 질문은 LLM 이 만든 것이다. 요점이 비거나 표준어 문장과 같으면 보여 주지 않는다.
+- 사례를 고르면 그 사례의 **정답 핵심 낱말**(`keywords`)이 왼쪽(들은 그대로)·오른쪽(표준어+요점)에 몇 개 보이는지 채점한다.
+- 입력은 ① 사례 녹음 ② 사례 대사(문장) ③ 문장 직접 넣기 ④ 녹음하기·파일 올리기 중 하나.
+  **대사(문장)** 는 소리를 받아 적었다고 치고 풀이만 비교한다 (듣기 단계 없음). 실제 효과는 녹음으로 확인한다.
+
+### 사례 목록 채우기 (`data/cases.json`)
+
+영상 링크·제목 등 공개 정보만 저장소에 있다. **대사는 영상을 보고 조원이 채운다** (영상을 내려받거나 소리를 잘라 쓰지 않는다).
+
+| 칸 | 내용 |
+|---|---|
+| `caller_line` | 어르신이 한 말 (사투리 그대로, 한두 문장만) |
+| `misheard` | 영상 속 상담원이 잘못 알아들은 말·반응 |
+| `meaning` | 진짜 뜻 (표준어) |
+| `keywords` | 채점용 정답 핵심 낱말 (표준어). `"배추\|배차"` 처럼 `\|` 로 여러 표기 허용 |
+| `region` | `gyeongsang` / `jeolla` / `chungcheong` / `jeju` / `none` |
+| `audio` | 조원이 사투리로 다시 읽어 녹음한 파일 이름 (`CASES_AUDIO_DIR` 기준) |
+
+- 녹음 파일과, 저장소에 올리지 않을 사례(AI Hub 샘플 등)는 `CASES_AUDIO_DIR`(기본 `../음성/사례`, 프로젝트 바깥)에 두고
+  같은 형식의 `cases_local.json` 에 적는다. 같은 `id` 면 로컬 파일의 채워진 칸이 덮어쓴다 (대사를 로컬에만 둘 때).
+- 사례 목록은 서버를 시작할 때 읽는다 (고친 뒤 서버 재시작).
+
+### 영상에서 어르신 말만 잘라 넣기 (`tools/clip_case.py`)
+
+```bash
+python tools/clip_case.py get yt01      # 영상 소리를 ../음성/사례/원본/ 에 받고, 시간별 받아쓰기 초안을 보여 줌
+python tools/clip_case.py cut yt01 --range 0:03.8-0:10.8 --region gyeongsang     --line "어르신이 실제로 한 말" --meaning "진짜 뜻" --keywords 잃어버렸 어떡
+```
+
+- `--range` 를 여러 번 주면 상담원 말을 빼고 어르신 말만 이어 붙인다. 결과는 `../음성/사례/yt01.wav` 와 `cases_local.json`.
+- 초안은 Whisper 결과라 사투리가 틀리게 적힌다. `--line` 은 영상 자막과 귀로 확인해 직접 적는다.
+- 받은 소리·자른 파일은 **수업 발표용으로 PC 안에만** 둔다 (저장소 밖, GitHub·외부에 올리지 않음). 발표 자료에 영상 출처를 적는다.
+- `yt-dlp` 가 필요하다: `python -m pip install yt-dlp`
+
+### 일괄 테스트 (`tools/run_cases.py`)
+
+```bash
+python tools/run_cases.py --list         # 사례별로 녹음·대사·정답이 채워졌는지 (모델 안 부름)
+python tools/run_cases.py                # 녹음이 있으면 녹음, 없으면 대사로 전부
+python tools/run_cases.py --text-only    # 대사로만 (풀이만 비교)
+python tools/run_cases.py --case yt01 own02
+```
+
+`.env` 설정(STT·LLM) 그대로 돌리고 결과를 `storage/cases/report_날짜.md`·`.csv` 로 남긴다 (DB 에도 `sim=assist`, 참여자 코드 `CASE` 로 쌓임).
+CSV 의 `human_a`·`human_b` 칸은 **조원이 아닌 사람**에게 왼쪽(들은 그대로)만 / 오른쪽 화면을 보여 주고 뜻을 맞혔는지 적는 칸이다 (설계 ⑥ 확인).
+
 ## 5. samples 사용법
 
 `samples/` 폴더에 `wav / mp3 / m4a / webm / ogg / flac` 파일을 넣으면 화면의 샘플 드롭다운에 나타난다(서버 재시작 불필요).
@@ -242,15 +299,24 @@ AI Hub 등 외부 데이터셋은 재배포가 금지되어 있으므로 `.gitig
 ## 6. 외부 공유 (발표·체험용) — `share.bat`
 
 인식(Whisper)·보정(Ollama)이 이 PC 의 CPU/GPU 에서 돌기 때문에 서버는 **이 PC 에서 그대로 실행**하고,
-**Tailscale Funnel** 로 인터넷에 HTTPS 주소를 연다. 마이크는 HTTPS 에서만 동작하므로 터널이 필수다.
+터널로 인터넷에 HTTPS 주소를 연다. 마이크는 HTTPS 에서만 동작하므로 터널이 필수다.
 
 ```
-share.bat   ← 더블클릭: 화면 빌드 → 서버 실행 → 공개 주소 열기 → 주소·접속 코드·QR 표시
-stop.bat    ← 서버와 공개 주소를 함께 닫음
+share.bat      ← 더블클릭: 화면 빌드 → 서버 실행 → Cloudflare 임시 터널 → 주소·접속 코드·QR 표시 (기본)
+share.bat ts   ← 같은 순서, 터널만 Tailscale Funnel
+stop.bat       ← 서버와 공개 주소를 함께 닫음 (두 방식 모두)
 ```
 
-- **주소는 고정**: `https://<PC이름>.<tailnet>.ts.net`.
-  매번 바뀌지 않으므로 발표 자료에 미리 넣어 둘 수 있다.
+| | Cloudflare 임시 터널 (기본) | Tailscale Funnel (`ts`) |
+|---|---|---|
+| 주소 | `https://<무작위 단어>.trycloudflare.com`, **실행마다 바뀜** | `https://<PC이름>.<tailnet>.ts.net`, 고정 |
+| 주소에 PC 이름 | 없음 | 들어감 |
+| 계정 | 필요 없음 (`cloudflared` 만 설치: `winget install --id Cloudflare.cloudflared`) | Tailscale 로그인 필요 |
+| 비용 | 무료 | 무료 |
+| 주의 | 테스트용이라 가동 보장이 없다. 주소가 안 나오면 다시 실행하거나 `share.bat ts` | 발표 자료에 주소를 미리 넣을 수 있다 |
+
+- Cloudflare 방식은 주소가 매번 바뀌므로 **QR 은 켠 뒤에 나온 것만 유효**하다 (미리 인쇄 불가).
+- 두 방식 모두, 서버가 접속 코드를 요구하지 않는 상태면 `share.bat` 이 터널을 열지 않고 멈춘다.
 - **접속 코드**: 주소를 아는 아무나 GPU·기록에 접근하지 못하도록 잠근다.
   `.env` 에 `SHARE_ACCESS_CODE=123456` 처럼 정해 두면 고정, 없으면 실행할 때마다 6자리 무작위 코드를 만든다.
   이 코드는 `share.bat` 으로 켤 때만 걸린다. `start.bat`(내 PC 에서 개발·테스트) 은 코드 없이 바로 열린다.
@@ -260,17 +326,15 @@ stop.bat    ← 서버와 공개 주소를 함께 닫음
 - 서버는 `127.0.0.1` 에만 열고 외부 연결은 Funnel 이 HTTPS 로 대신한다 (같은 와이파이의 다른 기기에 직접 노출되지 않음).
 - `share.bat` 은 `frontend/dist` 를 빌드해 백엔드가 화면과 API 를 **한 주소**에서 내보낸다 (개발 서버·프록시 불필요).
 
-처음 한 번 확인할 것
+처음 한 번 확인할 것 (`share.bat ts` 를 쓸 때만)
 1. 작업 표시줄 Tailscale 아이콘으로 로그인되어 있어야 한다.
 2. Funnel 이 허용되지 않은 tailnet 이면 `share.bat` 이 허용 링크를 보여 준다 → 브라우저에서 허용 후 다시 실행.
 
 주의
 - **PC 가 꺼지거나 절전에 들어가면 접속이 끊긴다.** 발표·체험 기간에는 전원 설정에서 절전을 끈다.
 - 인식·보정은 한 번에 하나씩 처리되므로 여러 명이 동시에 쓰면 차례로 기다린다 (GPU 기준 1건 약 1.5~2.5초, CPU 면 5~10초).
-- 끝나면 반드시 `stop.bat` 으로 공개 주소를 닫는다 (`tailscale funnel reset`).
+- 끝나면 반드시 `stop.bat` 으로 공개 주소를 닫는다 (Cloudflare 터널 창 종료 + `tailscale funnel reset`).
 - 참여자 음성은 이 PC 에서만 처리되지만(무료 모드), 동의 안내 문구는 그대로 유지한다.
-
-대안: Tailscale 을 쓸 수 없으면 `cloudflared tunnel --url http://localhost:8000` (계정 없이 임시 주소, 실행마다 바뀜).
 이때도 `frontend` 에서 `npm run build` 후 백엔드를 `ACCESS_CODE` 환경변수와 함께 띄운다 (예: `set ACCESS_CODE=123456` 후 uvicorn 실행).
 
 ## 7. 명세에 없어 정한 것

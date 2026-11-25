@@ -51,6 +51,10 @@ def settings(tmp_path, monkeypatch):
     monkeypatch.setenv("SAMPLES_DIR", str(samples))
     monkeypatch.delenv("DB_PATH", raising=False)
     monkeypatch.setenv("FRONTEND_DIST", str(tmp_path / "no-dist"))  # 테스트는 빌드 결과에 의존하지 않음
+    cases_audio = tmp_path / "cases_audio"  # PC 의 실제 사례 녹음 폴더(../음성/사례)를 읽지 않도록
+    cases_audio.mkdir()
+    sf.write(cases_audio / "c_audio.wav", mono, SR, subtype="PCM_16")
+    monkeypatch.setenv("CASES_AUDIO_DIR", str(cases_audio))
     return Settings.from_env()
 
 

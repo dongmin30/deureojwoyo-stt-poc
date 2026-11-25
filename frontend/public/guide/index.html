@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 설명서 - 들어줘요</title>
+<style>
+:root{--ink:#1e2340;--muted:#5a5f78;--bg:#f5f4fa;--card:#fff;--line:#dcd8ec;--brand:#5b3fd6;--tint:#ece7fd;--harm:#b34a15;--harmtint:#fdeee4}
+*{box-sizing:border-box;word-break:keep-all}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif;font-size:18px;line-height:1.65}
+a{color:var(--brand)}
+.top{background:#2b1a7a;color:#fff;padding:34px 16px 30px}
+.top .in,.wrap{max-width:1040px;margin:0 auto}
+.kicker{font-size:16px;font-weight:700;color:#cfc4ff;margin:0 0 6px}
+h1{font-size:34px;line-height:1.25;margin:0 0 10px;letter-spacing:-.5px}
+.top p{margin:0;color:#e3dcff}
+.go{display:none;margin-top:18px;background:#fff;color:#2b1a7a;font-weight:800;text-decoration:none;border-radius:999px;padding:12px 24px}
+.wrap{padding:20px 16px 70px}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px;padding:0;list-style:none}
+.toc a{display:block;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:16px;font-weight:700;text-decoration:none;color:var(--ink)}
+section{background:var(--card);border-radius:18px;padding:22px;margin:0 0 18px;box-shadow:0 2px 0 var(--line)}
+h2{font-size:24px;line-height:1.3;margin:0 0 6px;display:flex;align-items:center;gap:12px}
+h2 .n{flex:none;width:40px;height:40px;border-radius:12px;background:var(--brand);color:#fff;font-size:21px;display:flex;align-items:center;justify-content:center}
+.lead{color:var(--muted);margin:0 0 16px}
+.step{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:24px;align-items:start}
+.step+.step{margin-top:22px;padding-top:22px;border-top:1px solid var(--line)}
+.shot{margin:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#f7f4ee}
+.shot img{display:block;width:100%;height:auto}
+ol,ul{margin:0;padding-left:22px}li{margin:6px 0}
+.say{background:var(--tint);border-radius:12px;padding:12px 16px;margin-top:14px}
+.warn{background:var(--harmtint);border-radius:12px;padding:12px 16px;margin-top:14px}.warn b{color:var(--harm)}
+table{width:100%;border-collapse:collapse;margin-top:6px}th,td{text-align:left;padding:10px;border-top:1px solid var(--line);vertical-align:top;font-size:17px}
+th{font-size:15px;color:var(--muted);border-top:0}td:first-child{font-weight:700;white-space:nowrap}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:6px}
+.three div{background:var(--bg);border-radius:14px;padding:14px 16px}.three b{display:block;color:var(--brand);font-size:15px;margin-bottom:2px}.three strong{display:block;font-size:19px;line-height:1.35}.three div{font-size:16px}
+.foot{color:var(--muted);font-size:15px;text-align:center;margin-top:24px}
+@media(max-width:760px){body{font-size:17px}h1{font-size:28px}.step{grid-template-columns:1fr}.shot{max-width:340px}.three{grid-template-columns:1fr}td:first-child{white-space:normal}}
+@media print{body{background:#fff}.top{background:#fff;color:#000}.top p,.kicker{color:#333}section{box-shadow:none;border:1px solid #ccc;break-inside:avoid}.go,.toc{display:none!important}}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <p class="kicker">12주차 · 4조 들어줘요 워크숍</p>
+  <h1>실습 설명서</h1>
+  <p>소리를 손보면 AI가 더 잘 받아쓸까요? 내 목소리로 직접 확인해 보는 5분짜리 실습입니다. 설치할 것은 없습니다.</p>
+  <a class="go" id="go" href="/workshop">실습 화면 열기</a>
+</div></div>
+
+<div class="wrap">
+<ul class="toc">
+  <li><a href="#what">무슨 실습인가요</a></li><li><a href="#ready">준비</a></li><li><a href="#s1">① 녹음</a></li><li><a href="#s2">② 실습 세 가지</a></li>
+  <li><a href="#read">결과 읽는 법</a></li><li><a href="#note">적어 둘 것</a></li><li><a href="#s3">③ 직접 바꿔 보기</a></li><li><a href="#survey">설문</a></li><li><a href="#help">잘 안 될 때</a></li>
+</ul>
+
+<section id="what">
+  <h2><span class="n">!</span>무슨 실습인가요</h2>
+  <p class="lead">한 문장으로 말하면: <b>같은 녹음을 "손보지 않고" 그리고 "손본 뒤에" AI에게 받아쓰게 해서, 어느 쪽을 더 잘 받아쓰는지 비교합니다.</b></p>
+  <div class="step">
+    <figure class="shot"><img src="s01.png" alt="실습 화면 맨 위의 오늘 실습 안내" loading="lazy"></figure>
+    <div>
+      <p><b>왜 하나요.</b> 저희 조는 어르신 말소리를 AI가 글자로 받아쓰는 서비스를 만듭니다. 받아쓰기 전에 소리를 다듬는 단계가 있는데, 이것을 "손질"이라고 부릅니다. 멈춤을 줄이고, 잡음을 지우는 식입니다.</p>
+      <p style="margin-top:10px">사람이 듣기 좋게 다듬으면 AI도 더 잘 알아들을 것 같습니다. <b>정말 그런지 여러분 목소리로 확인하는 것</b>이 이 실습입니다.</p>
+      <div class="three" style="margin-top:14px">
+        <div><b>1</b><strong>녹음</strong>문장 하나를 읽습니다.</div>
+        <div><b>2</b><strong>실습 세 가지</strong>카드를 하나씩 누릅니다.</div>
+        <div><b>3</b><strong>비교</strong>받아쓴 글과 소리를 견줘 봅니다.</div>
+      </div>
+      <div class="say">정답을 맞히는 실습이 아닙니다. 결과는 사람마다 다르게 나옵니다. 내 결과가 어땠는지만 기억해 두세요.</div>
+    </div>
+  </div>
+</section>
+
+<section id="ready">
+  <h2><span class="n">0</span>준비</h2>
+  <p class="lead">휴대폰 하나면 됩니다.</p>
+  <ol>
+    <li>발표 화면의 <b>QR을 휴대폰 카메라로 찍습니다.</b> 실습 화면이 바로 열립니다.</li>
+    <li>마이크를 쓸지 물으면 <b>"허용"</b>을 누릅니다. (처음 녹음할 때 물어봅니다)</li>
+    <li>이어폰이 있으면 끼워 주세요. 손질 전과 후의 소리 차이가 더 잘 들립니다.</li>
+  </ol>
+  <div class="say">녹음한 목소리는 이 실습에만 쓰이고 30분 안에 지워집니다. 이름은 받지 않습니다.</div>
+</section>
+
+<section id="s1">
+  <h2><span class="n">1</span>문장을 골라 읽어 주세요</h2>
+  <p class="lead">문장 세 개 중 하나를 고르고 녹음합니다. 녹음은 한 번만 하면 됩니다.</p>
+  <div class="step">
+    <figure class="shot"><img src="s02.png" alt="문장 세 개와 자유롭게 말하기 중에서 고르는 화면" loading="lazy"></figure>
+    <div>
+      <ol>
+        <li><b>문장 1, 2, 3</b> 중 하나를 누릅니다. 고른 문장이 "읽을 문장" 칸에 크게 나옵니다.</li>
+        <li>"자유롭게 말하기"도 됩니다. 다만 이때는 틀린 글자 수가 나오지 않으니, 처음에는 문장을 고르는 쪽을 권합니다.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="step">
+    <figure class="shot"><img src="s03.png" alt="녹음 중 화면. 빨간 단추에 남은 시간이 보인다" loading="lazy"></figure>
+    <div>
+      <ol start="3">
+        <li>보라색 <b>"녹음하기"</b>를 누르고 문장을 읽습니다. 단추가 빨갛게 바뀌고 남은 시간이 보입니다.</li>
+        <li>다 읽으면 <b>빨간 단추를 한 번 더</b> 누릅니다. 15초가 지나면 저절로 끝납니다.</li>
+      </ol>
+      <div class="say"><b>읽는 요령:</b> 쉼표에서 1초쯤 쉬어 주세요. 실습 1(긴 멈춤 줄이기)은 말 중간에 멈춤이 있어야 차이가 보입니다.</div>
+    </div>
+  </div>
+  <div class="step">
+    <figure class="shot"><img src="s04.png" alt="녹음 완료 화면. 내 녹음 듣기와 다시 녹음 단추가 있다" loading="lazy"></figure>
+    <div>
+      <ol start="5">
+        <li><b>"녹음 완료"</b>가 나오면 준비가 끝났습니다.</li>
+        <li>"내 녹음 듣기"로 들어 보고, 마음에 안 들면 "다시 녹음"을 누릅니다.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="n">2</span>실습 세 가지를 차례로 눌러 보세요</h2>
+  <p class="lead">카드를 누르기만 하면 됩니다. 방금 녹음을 "손질 전"과 "손질 후"로 AI가 받아써서 바로 아래에 보여 줍니다.</p>
+  <div class="step">
+    <figure class="shot"><img src="s05.png" alt="실습 1, 실습 2, 실습 3 카드" loading="lazy"></figure>
+    <div>
+      <table>
+        <tr><th>카드</th><th>무엇을 하나</th><th>볼 것</th></tr>
+        <tr><td>실습 1</td><td>녹음을 그대로 넣되, 말 사이에 오래 쉰 부분만 짧게 줄입니다.</td><td>멈춤을 줄이면 더 잘 받아썼나요?</td></tr>
+        <tr><td>실습 2</td><td>녹음에 "쉬익" 잡음을 섞은 다음, 그 잡음을 지워서 넣습니다.</td><td>잡음을 지우면 더 잘 받아썼나요?</td></tr>
+        <tr><td>실습 3</td><td>녹음에 잡음을 섞은 다음, 손질 다섯 가지를 모두 해서 넣습니다.</td><td>손질을 다 하면 더 잘 받아썼나요?</td></tr>
+      </table>
+      <div class="warn"><b>조금 기다릴 수 있어요.</b> 여러 명이 한꺼번에 누르면 "받아쓰는 중…"이 몇 초 보입니다. 다시 누르지 말고 기다려 주세요.</div>
+    </div>
+  </div>
+  <div class="step">
+    <figure class="shot"><img src="s07.png" alt="세 카드를 모두 마친 화면. 카드마다 내 결과가 적혀 있다" loading="lazy"></figure>
+    <div>
+      <p>끝낸 카드는 <b>초록색 표시</b>가 붙고, 카드 아래에 <b>"내 결과"</b>가 한 줄로 남습니다. 세 개를 다 하면 실습은 끝입니다.</p>
+      <p style="margin-top:10px">카드를 다시 누르면 같은 결과를 다시 볼 수 있습니다.</p>
+    </div>
+  </div>
+</section>
+
+<section id="read">
+  <h2><span class="n">3</span>결과 읽는 법</h2>
+  <p class="lead">카드를 누르면 아래에 이런 결과가 나옵니다.</p>
+  <div class="step">
+    <figure class="shot"><img src="s06.png" alt="비교 결과 화면. 손질 전과 손질 후에 받아쓴 글과 틀린 글자 수가 나온다" loading="lazy"></figure>
+    <div>
+      <ol>
+        <li><b>맨 위 한 줄</b>이 결과 요약입니다. 받아쓴 글이 같은지 달라졌는지, 틀린 글자가 줄었는지 늘었는지 알려 줍니다.</li>
+        <li><b>손질 전 / 손질 후</b> 칸에 AI가 받아쓴 글이 나옵니다. <b>서로 다른 글자에는 색</b>이 칠해집니다.</li>
+        <li><b>"들어 보기"</b>를 누르면 그 소리를 들을 수 있습니다. <b>손질 후 소리를 꼭 들어 보세요.</b> 사람 귀에는 어느 쪽이 더 깨끗한지가 이 실습의 절반입니다.</li>
+        <li><b>"100글자 중 틀린 글자"</b>는 읽은 문장과 비교한 숫자입니다. 적을수록 잘 받아쓴 것입니다.</li>
+      </ol>
+      <div class="say">왼쪽 그림은 컴퓨터가 읽어 준 목소리로 실습 2를 해 본 예시입니다. "못 받아서"가 "은 받아서"로 바뀌었습니다. 여러분 결과는 다를 수 있습니다.</div>
+    </div>
+  </div>
+</section>
+
+<section id="note">
+  <h2><span class="n">4</span>적어 둘 것</h2>
+  <p class="lead">실습이 끝나면 발표자가 몇 분께 여쭤봅니다. 아래 세 가지만 기억해 두세요.</p>
+  <table>
+    <tr><th></th><th>귀로 들었을 때</th><th>AI가 받아쓴 글</th></tr>
+    <tr><td>실습 1</td><td>손질 후가 더 듣기 좋았나요?</td><td>틀린 글자가 줄었나요, 늘었나요, 그대로인가요?</td></tr>
+    <tr><td>실습 2</td><td>잡음이 사라졌나요?</td><td>틀린 글자가 줄었나요, 늘었나요, 그대로인가요?</td></tr>
+    <tr><td>실습 3</td><td>더 깨끗하게 들렸나요?</td><td>틀린 글자가 줄었나요, 늘었나요, 그대로인가요?</td></tr>
+  </table>
+  <div class="say"><b>생각해 볼 것:</b> 사람 귀에 더 깨끗하게 들린 소리를 AI도 더 잘 받아썼나요? 두 답이 다르다면 왜 그럴까요?</div>
+  <div class="step">
+    <figure class="shot"><img src="s08.png" alt="세 가지를 다 해 봤어요 안내" loading="lazy"></figure>
+    <div><p>세 가지를 마치면 이 안내가 나옵니다. 잠시 뒤 발표에서, 저희가 같은 일을 어르신 음성 109개로 해 본 결과를 보여 드립니다.</p></div>
+  </div>
+</section>
+
+<section id="s3">
+  <h2><span class="n">5</span>시간이 남으면 직접 바꿔 보세요</h2>
+  <p class="lead">소리 상태와 손질을 마음대로 골라 비교할 수 있습니다. 하지 않아도 됩니다.</p>
+  <div class="step">
+    <figure class="shot"><img src="s09.png" alt="소리 상태 네 가지와 손질 다섯 가지를 직접 고르는 화면" loading="lazy"></figure>
+    <div>
+      <table>
+        <tr><th>어떤 소리로 넣을까요</th><th>어떻게 되나</th></tr>
+        <tr><td>원래 소리</td><td>녹음한 그대로 넣습니다.</td></tr>
+        <tr><td>작은 소리</td><td>멀리서 말한 것처럼 아주 작게 줄입니다.</td></tr>
+        <tr><td>잡음 섞임</td><td>시끄러운 곳처럼 "쉬익" 소리를 섞습니다.</td></tr>
+        <tr><td>전화 소리</td><td>전화로 들리는 것처럼 먹먹하게 바꿉니다.</td></tr>
+      </table>
+      <table style="margin-top:14px">
+        <tr><th>어떤 손질을 할까요</th><th>하는 일</th></tr>
+        <tr><td>긴 멈춤 줄이기</td><td>말 사이에 오래 쉰 부분을 짧게 줄입니다.</td></tr>
+        <tr><td>소리 크기 맞추기</td><td>너무 작거나 큰 소리를 알맞은 크기로 맞춥니다.</td></tr>
+        <tr><td>조금 빠르게</td><td>말 빠르기를 조금 빠르게 합니다.</td></tr>
+        <tr><td>자음 또렷하게</td><td>ㅅ·ㅊ 같은 소리가 잘 들리게 높은 소리를 키웁니다.</td></tr>
+        <tr><td>잡음 지우기</td><td>뒤에 깔린 "쉬익" 소리를 걸러 냅니다.</td></tr>
+      </table>
+      <p style="margin-top:12px">고른 뒤 <b>"받아쓰기 비교"</b>를 누르면 결과가 위쪽에 나옵니다. 예: "작은 소리"에 "소리 크기 맞추기"를 켜 보세요.</p>
+    </div>
+  </div>
+</section>
+
+<section id="survey">
+  <h2><span class="n">6</span>설문</h2>
+  <p class="lead">진행자가 안내하면 제출해 주세요. 미리 내지 않습니다.</p>
+  <div class="step">
+    <figure class="shot"><img src="s11.png" alt="워크숍 설문 화면. 문항마다 1점부터 5점까지 고른다" loading="lazy"></figure>
+    <div>
+      <ol>
+        <li>실습 화면 맨 아래 <b>"설문 (진행자가 안내하면 눌러 주세요)"</b>를 누릅니다.</li>
+        <li>여덟 문항에 1점(전혀 그렇지 않다)부터 5점(매우 그렇다)까지 고릅니다.</li>
+        <li>하고 싶은 말이 있으면 적고 <b>"제출하기"</b>를 누릅니다. 1분이면 됩니다.</li>
+      </ol>
+      <div class="say">이름은 받지 않습니다. 발표, 실습, 전체 진행에 대해 여쭙니다.</div>
+    </div>
+  </div>
+</section>
+
+<section id="help">
+  <h2><span class="n">?</span>잘 안 될 때</h2>
+  <table>
+    <tr><th>이럴 때</th><th>이렇게 해 보세요</th></tr>
+    <tr><td>다른 화면이 나와요</td><td>위쪽에 "AI 상담사, 검색엔진" 같은 메뉴가 보이면 전체 서비스 화면입니다. 메뉴의 <b>"워크숍 실습"</b>을 누르세요.</td></tr>
+    <tr><td>화면이 안 열려요</td><td>QR을 다시 찍어 보세요. 그래도 안 되면 손을 들어 주세요.</td></tr>
+    <tr><td>접속 코드를 물어봐요</td><td>QR로 들어오면 묻지 않습니다. 진행자 화면에 있는 6자리 숫자를 넣으세요.</td></tr>
+    <tr><td>녹음이 안 돼요</td><td>마이크 "허용"을 눌렀는지 확인하세요. 카카오톡 안에서 열렸다면 Chrome이나 Safari로 다시 열어 주세요.</td></tr>
+    <tr><td>실습 카드가 안 눌려요</td><td>먼저 ①에서 녹음해야 합니다. "녹음 완료"가 보이는지 확인하세요.</td></tr>
+    <tr><td>"받아쓰는 중…"이 오래 가요</td><td>여러 명이 함께 눌러서 그렇습니다. 10초쯤 기다려 주세요.</td></tr>
+    <tr><td>"녹음이 지워졌어요"</td><td>녹음한 지 30분이 지났습니다. ①에서 다시 녹음하면 됩니다.</td></tr>
+    <tr><td>틀린 글자 수가 안 나와요</td><td>"자유롭게 말하기"를 골랐기 때문입니다. 문장 1~3 중 하나를 골라 다시 녹음하세요.</td></tr>
+  </table>
+</section>
+
+<p class="foot">들어줘요 · 숭실대학교 디지털미디어원리 4조 · 그림은 실제 실습 화면을 찍은 것입니다.</p>
+</div>
+<script>
+if (location.protocol.indexOf('http') === 0) document.getElementById('go').style.display = 'inline-block';
+</script>
+</body>
+</html>

@@ -25,9 +25,44 @@ export interface Intent {
   question: string
 }
 
+/** 상담원 화면 사례 (유튜브 등). 빈 칸은 조원이 영상을 보고 채운다 */
+export interface Case {
+  id: string
+  title: string
+  url: string
+  channel: string
+  kind: string
+  who_fails: string
+  region: string
+  situation: string
+  caller_line: string
+  misheard: string
+  meaning: string
+  keywords: string[]
+  source: string
+  note: string
+  origin: 'repo' | 'local' | 'repo+local'
+  has_audio: boolean
+  has_line: boolean
+}
+
+export interface KeywordScore { hit: number; total: number; missing: string[] }
+
+/** 사람 상담원 옆 화면: 사투리 낱말 풀이(사전) + 한 줄 요점·확인 질문(AI) */
+export interface Assist {
+  glossary: { word: string; meaning: string }[]
+  gist: string
+  check: string
+  ms: number
+}
+
 export interface TranscribeResult {
   run_id: number | string
   duration_s: number
+  /** text: 소리 없이 문장을 넣음 (듣기 단계 건너뜀) */
+  input_mode: 'audio' | 'text'
+  assist?: Assist | null
+  score?: { a: KeywordScore | null; b: KeywordScore | null } | null
   a: { text: string; ms: number; cer: number | null }
   b: {
     raw_text: string
@@ -44,7 +79,7 @@ export interface TranscribeResult {
     steps_ms: { preprocess: number; stt: number; correct: number; intent?: number }
   }
   convert_ms: number
-  audio: { raw_url: string; pre_url: string }
+  audio: { raw_url: string; pre_url: string } | null
 }
 
 export interface SearchResultItem { id: string; title: string; snippet: string; score: number }
@@ -65,7 +100,7 @@ export interface PathSummary {
 }
 export interface Summary {
   total_runs: number
-  by_sim: { counsel: number; search: number }
+  by_sim: { counsel: number; search: number; assist?: number }
   a: PathSummary
   b: PathSummary
 }
@@ -76,8 +111,11 @@ export interface TranscribeParams {
   sample?: string
   region: string
   isElderly: boolean
-  sim: 'counsel' | 'search'
+  sim: 'counsel' | 'search' | 'assist'
   scenarioId?: string
+  /** 소리 대신 문장 (사례 대사 시험) */
+  text?: string
+  caseId?: string
   reference?: string
   participantCode?: string
   ageGroup?: string
@@ -91,6 +129,45 @@ export interface TranscribeParams {
   unclearSpeech: boolean
   /** 상담: 앞선 대화 (두루뭉술한 말의 뜻을 추정하는 근거) */
   history?: ChatTurn[]
+}
+
+// ---- 워크숍 실습 (소리 손질만 비교)
+export type WsCondition = 'clean' | 'quiet' | 'noise' | 'phone'
+export type WsOption = 'vad' | 'loudnorm' | 'tempo' | 'clarity' | 'denoise'
+export type WsOptions = Record<WsOption, boolean>
+
+export interface WsSentence { id: string; text: string }
+export interface WsQuestion { id: string; text: string }
+export interface WsConfig {
+  sentences: WsSentence[]
+  survey: {
+    scale: { value: number; label: string }[]
+    groups: { name: string; questions: WsQuestion[] }[]
+  }
+}
+export interface WsTake { take_id: string; duration_s: number }
+export interface WsTry {
+  condition: WsCondition
+  options: WsOptions
+  before: { text: string; audio_url: string; errors_per_100: number | null }
+  after: { text: string; audio_url: string; duration_s: number; errors_per_100: number | null }
+  same_input: boolean
+  ms: number
+}
+export interface WsSurveyResults {
+  count: number
+  /** distribution: [1점 수, 2점 수, 3점 수, 4점 수, 5점 수] */
+  questions: { id: string; group: string; text: string; average: number | null; distribution: number[] }[]
+  comments: string[]
+}
+
+/** 서버가 돌려준 HTTP 상태를 함께 담는다 (403 같은 경우를 화면에서 구분하려고) */
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
 }
 
 async function parseError(res: Response): Promise<string> {
@@ -111,7 +188,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error('서버에 연결할 수 없습니다. 인터넷 연결을 확인하거나, 운영자에게 서버가 켜져 있는지 물어봐 주세요.')
   }
-  if (!res.ok) throw new Error(await parseError(res))
+  if (!res.ok) throw new ApiError(await parseError(res), res.status)
   return (await res.json()) as T
 }
 
@@ -130,6 +207,7 @@ export const api = {
   scenarios: () => request<Scenario[]>('/api/scenarios'),
   searchDocs: () => request<SearchDocMeta[]>('/api/search_docs'),
   samples: () => request<string[]>('/api/samples'),
+  cases: () => request<Case[]>('/api/cases'),
 
   transcribe(p: TranscribeParams): Promise<TranscribeResult> {
     const f = new FormData()
@@ -150,6 +228,8 @@ export const api = {
     f.append('pre_clarity', String(p.preClarity))
     f.append('unclear_speech', String(p.unclearSpeech))
     if (p.history?.length) f.append('history', JSON.stringify(p.history))
+    if (p.text) f.append('text', p.text)
+    if (p.caseId) f.append('case_id', p.caseId)
     return request<TranscribeResult>('/api/transcribe', { method: 'POST', body: f })
   },
 
@@ -160,4 +240,17 @@ export const api = {
   feedback: (b: { run_id: number | string; target: FeedbackTarget; ok: boolean }) =>
     postJson<{ ok: boolean }>('/api/feedback', b),
   summary: () => request<Summary>('/api/summary'),
+
+  wsConfig: () => request<WsConfig>('/api/workshop/config'),
+  wsTake(audio: Blob, name: string, sentenceId?: string): Promise<WsTake> {
+    const f = new FormData()
+    f.append('audio', audio, name)
+    if (sentenceId) f.append('sentence_id', sentenceId)
+    return request<WsTake>('/api/workshop/take', { method: 'POST', body: f })
+  },
+  wsTry: (b: { take_id: string; condition: WsCondition; sentence_id?: string } & WsOptions) =>
+    postJson<WsTry>('/api/workshop/try', b),
+  wsSurvey: (b: { answers: Record<string, number>; comment?: string }) =>
+    postJson<{ ok: boolean }>('/api/workshop/survey', b),
+  wsSurveyResults: () => request<WsSurveyResults>('/api/workshop/survey/results'),
 }
