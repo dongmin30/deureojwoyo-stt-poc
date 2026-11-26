@@ -371,10 +371,14 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
 
     @app.post("/api/bank/route")
     def bank_route(req: BankRouteRequest, request: Request):
-        """같은 업무 안내 검색에 '보정 없이 받아 적은 글'과 '들어줘요가 표준어로 옮긴 글'을 각각 넣는다."""
+        """같은 업무 안내 검색에 두 화면에 뜬 글을 각각 넣는다.
+
+        보정 없이: 그대로 받아 적은 글. 들어줘요: 표준어 문장 + 요점 (상담원 화면에 뜨는 글 그대로).
+        """
         state = st(request)
         run = get_run_or_404(state, req.run_id)
-        return {"a": state.bank.route(run["a_text"] or ""), "b": state.bank.route(run["b_standard_text"] or "")}
+        b_view = f"{run['b_standard_text'] or ''} {run.get('assist_gist') or ''}".strip()
+        return {"a": state.bank.route(run["a_text"] or ""), "b": state.bank.route(b_view)}
 
     @app.get("/api/audio/{filename}")
     def get_audio(filename: str, request: Request):

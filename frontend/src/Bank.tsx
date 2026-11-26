@@ -114,7 +114,8 @@ function Result({ run, taskName, ref_ }: { run: Run; taskName: (id: string | nul
   const want = scenario.expected
   const d = tr.a.text === tr.b.dialect_text ? null : charDiff(tr.a.text, tr.b.dialect_text)
   const gist = assist.gist && assist.gist !== tr.b.standard_text ? assist.gist : ''
-  const ask = tr.b.intent?.question || assist.check
+  // 말뜻 추정 질문(tr.b.intent)은 생활 민원 문서에서 주제를 찾아 은행 통화와 맞지 않는다. 상담원 화면용 질문만 쓴다
+  const ask = assist.check
   const okA = route.a.task === want
   const okB = route.b.task === want
   return (
@@ -159,7 +160,7 @@ function Result({ run, taskName, ref_ }: { run: Run; taskName: (id: string | nul
         {!okA && !okB && '이번 통화는 두 화면 모두 맞는 업무를 찾지 못했습니다. 상담원이 다시 여쭤봐야 합니다.'}
         {okA && !okB && '이번 통화는 보정 없는 쪽만 맞는 업무가 떴습니다. 보정이 오히려 글을 바꾼 경우입니다.'}
       </p>
-      <p className="hint">두 화면은 같은 업무 안내 검색을 씁니다. 다른 것은 검색에 들어간 글뿐입니다.</p>
+      <p className="hint">두 화면은 같은 업무 안내 검색을 씁니다. 다른 것은 검색에 들어간 글뿐입니다(왼쪽은 받아 적은 글, 오른쪽은 표준어 문장과 요점).</p>
     </div>
   )
 }

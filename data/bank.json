@@ -20,14 +20,14 @@
     {
       "id": "grandpa", "who": "할아버지", "region": "gyeongsang", "region_name": "경상도",
       "title": "아들에게 돈을 보내고 싶어요",
-      "line": "아들한테 돈 쪼매 부칠라카는데 이거 우째 하는교. 폰으로는 몬 하겠다.",
-      "expected": "transfer", "audio": "../은행/grandpa.mp3", "voice": "ko-KR-InJoonNeural"
+      "line": "아들한테 돈 쪼매 부치줄라카는데 우째 하면 되는교. 폰으로는 몬 하겠다.",
+      "expected": "transfer", "audio": "../은행/grandpa.mp3", "voice": "ko-KR-HyunsuMultilingualNeural"
     },
     {
-      "id": "dialect", "who": "사투리 고객", "region": "jeolla", "region_name": "전라도",
-      "title": "카드를 잃어버렸어요",
-      "line": "카드를 잊어부렀는디 누가 써불까 무섭당께. 언능 막아 주씨요.",
-      "expected": "card_lost", "audio": "../은행/dialect.mp3", "voice": "ko-KR-InJoonNeural"
+      "id": "dialect", "who": "사투리 고객", "region": "gyeongsang", "region_name": "경상도",
+      "title": "돈을 다른 사람에게 잘못 보냈어요",
+      "line": "돈을 엉뚱한 사람한테 부치뿟다. 이거 도로 받을 수 있는교.",
+      "expected": "wrong_transfer", "audio": "../은행/dialect.mp3", "voice": "ko-KR-InJoonNeural"
     }
   ]
 }
