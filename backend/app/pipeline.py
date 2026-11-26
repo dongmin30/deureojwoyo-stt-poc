@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import audio
+from . import audio, speakers
 from .intent import find_vague, strip_vague
 from .llm import LLMProvider
 from .metrics import cer
@@ -39,6 +39,8 @@ class PipelineInput:
     topics: Callable[[str], list[str]] | None = None
     # 문장 입력: 소리 대신 '받아 적었다 치고' 문장을 넣는다 (사례 대사를 녹음 전에 시험할 때). 듣기 단계는 건너뛴다
     text: str | None = None
+    # 두 사람 대화: 목소리 높낮이로 누가 말했는지 나눈다 (낱말 시각을 주는 받아쓰기에서만)
+    split_speakers: bool = False
 
 
 def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict:
@@ -51,15 +53,29 @@ def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict
         convert_ms = _ms(t0)
         duration = audio.duration_s(inp.raw_wav)
 
+    split = inp.split_speakers and not text_mode
+    notes: list[str | None] = []  # 화자를 나누지 못한 까닭 (A 기준)
+
+    def heard(wav, prompt) -> tuple[str, list | None]:
+        return stt.transcribe_words(wav, prompt) if split else (stt.transcribe(wav, prompt), None)
+
     def path_a() -> dict:
         if text_mode:
             return {"text": inp.text.strip(), "ms": 0}
         t = time.perf_counter()
-        text = stt.transcribe(inp.raw_wav)
-        return {"text": text, "ms": _ms(t)}
+        text, words = heard(inp.raw_wav, None)
+        ms = _ms(t)
+        turns = None
+        if split:
+            found = speakers.label_speakers(inp.raw_wav, words) if words else None
+            notes.append(None if found else speakers.NOTE_SAME_VOICE if words else speakers.NOTE_UNSUPPORTED)
+            if found:
+                text, turns = found["text"], found["turns"]
+        return {"text": text, "ms": ms, "turns": turns}
 
     def path_b() -> dict:
         steps = {"preprocess": 0, "stt": 0}
+        turns = None
         if text_mode:
             raw_text = inp.text.strip()
         else:
@@ -68,8 +84,11 @@ def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict
             steps["preprocess"] = _ms(t)
 
             t = time.perf_counter()
-            raw_text = stt.transcribe(inp.pre_wav, prompt=inp.stt_hint or None)
+            raw_text, words = heard(inp.pre_wav, inp.stt_hint or None)
             steps["stt"] = _ms(t)
+            found = speakers.label_speakers(inp.pre_wav, words) if split and words else None
+            if found:
+                raw_text, turns = found["text"], found["turns"]
 
         t = time.perf_counter()
         vocabulary = inp.vocabulary(raw_text) if inp.unclear_speech and inp.vocabulary else None
@@ -106,6 +125,8 @@ def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict
             "rejected": corrected.get("rejected", []),  # 발음이 달라 채택하지 않은 LLM 수정
             "snapped": corrected.get("snapped", []),  # 발음 보정 모드에서 상황 낱말로 되돌린 낱말
             "intent": intent,
+            # 화자 경계는 보정 전 글에서 잡았으므로, 보정한 글의 같은 자리로 옮긴다
+            "turns": speakers.project_turns(raw_text, corrected["dialect_text"], turns) if turns else None,
             # A 와 같은 기준(받아 적기까지)으로 비교하도록 말뜻 추정 시간은 steps_ms.intent 로만 따로 둔다
             "ms": sum(v for k, v in steps.items() if k != "intent"),
             "steps_ms": steps,
@@ -119,4 +140,5 @@ def run_pipeline(inp: PipelineInput, stt: STTProvider, llm: LLMProvider) -> dict
     a["cer"] = cer(inp.reference, a["text"])
     b["cer"] = cer(inp.reference, b["dialect_text"])
     b["cer_standard"] = cer(inp.reference, b["standard_text"])
-    return {"duration_s": duration, "convert_ms": convert_ms, "a": a, "b": b, "input_mode": "text" if text_mode else "audio"}
+    speaker_note = next((n for n in notes if n), None) if split else None
+    return {"speaker_note": speaker_note, "duration_s": duration, "convert_ms": convert_ms, "a": a, "b": b, "input_mode": "text" if text_mode else "audio"}

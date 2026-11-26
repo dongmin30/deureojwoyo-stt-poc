@@ -8,10 +8,12 @@ import type {
 import { charDiff } from './diff'
 import InputPanel, { loadParticipant, saveParticipant } from './InputPanel'
 import type { InputParams, Participant } from './InputPanel'
+import Bank, { BankTop } from './Bank'
+import Quiz, { QuizTop } from './Quiz'
 import Summary from './Summary'
 import Workshop, { WorkshopTop } from './Workshop'
 import { WorkshopResults, WorkshopSurvey } from './WorkshopSurvey'
-import { Audio, Feedback, Icon, Logo, Progress, STAGES, Segs, SideHead, ThemeToggle, fbKey, pct, speak } from './parts'
+import { Audio, Feedback, Icon, Logo, Progress, STAGES, Segs, SideHead, ThemeToggle, TurnList, fbKey, pct, speak } from './parts'
 import type { FbMap, RunId } from './parts'
 
 type Tab = 'counsel' | 'search' | 'assist'
@@ -163,7 +165,7 @@ export default function App() {
         ageGroup: participant.age || undefined,
         participantRegion: participant.region || undefined,
         preLoudnorm: p.preLoudnorm, preVad: p.preVad, preTempo: p.preTempo, preDenoise: p.preDenoise,
-        preClarity: p.preClarity, unclearSpeech: p.unclearSpeech,
+        preClarity: p.preClarity, unclearSpeech: p.unclearSpeech, splitSpeakers: p.splitSpeakers,
         // 두루뭉술한 말('그거')의 뜻은 앞선 대화로 추정한다 (B 창 기준)
         history: currentTab === 'counsel' ? toHistory(panesRef.current.b) : undefined,
       })
@@ -244,6 +246,20 @@ export default function App() {
       : path === '/workshop/results' ? <WorkshopResults />
         : <Workshop nav={nav} />
     return <>{wsTop}<main className="page ws-page">{page}</main></>
+  }
+
+  // 은행 상담원 시뮬레이션: 최종발표 시연용. 한 화면을 좌우로 나눠 보여 준다
+  if (path === '/bank') {
+    const bankTop = <BankTop mock={!!status?.mock} />
+    if (locked) return <>{bankTop}<AccessGate onPass={() => void boot()} /></>
+    return <>{bankTop}<main className="page">{booted ? <Bank /> : <p className="ws-wait" role="status"><span className="spinner" aria-hidden="true" />불러오는 중…</p>}</main></>
+  }
+
+  // 상담사 답지 체험: 최종발표용. 휴대폰에서도 쓰도록 상단 탭 없이 따로 보여 준다
+  if (path === '/quiz') {
+    const quizTop = <QuizTop mock={!!status?.mock} />
+    if (locked) return <>{quizTop}<AccessGate onPass={() => void boot()} /></>
+    return <>{quizTop}<main className="page ws-page">{booted ? <Quiz /> : <p className="ws-wait" role="status"><span className="spinner" aria-hidden="true" />불러오는 중…</p>}</main></>
   }
 
   if (locked) {
@@ -336,6 +352,8 @@ function Header({ path, nav, tab, setTab, status }: {
             onClick={() => go('assist')}>상담원 화면</button>
           <a className={onSummary ? 'on' : ''} href="/summary" aria-current={onSummary ? 'page' : undefined}
             onClick={e => { e.preventDefault(); nav('/summary') }}>결과 요약</a>
+          <a href="/bank" onClick={e => { e.preventDefault(); nav('/bank'); window.scrollTo(0, 0) }}>은행 시연</a>
+          <a href="/quiz" onClick={e => { e.preventDefault(); nav('/quiz'); window.scrollTo(0, 0) }}>상담사 답지</a>
           <a href="/workshop" onClick={e => { e.preventDefault(); nav('/workshop'); window.scrollTo(0, 0) }}>워크숍 실습</a>
         </nav>
         <div className="top-right">
@@ -379,9 +397,14 @@ function Results({ tr, tab, panes, search, fb, onSend, busy, onReset }: {
             <SideHead kind={k} meta={`${Math.round(tr[k].ms)}ms`} />
             <div className="heard">
               <span className="lbl">AI가 들은 문장</span>
-              <p className="said">
-                {d ? <Segs segs={d[k]} kind={k} /> : (k === 'a' ? tr.a.text : tr.b.dialect_text) || '(인식된 내용 없음)'}
-              </p>
+              {tr[k].turns?.length
+                ? <div className="said"><TurnList segs={d ? d[k] : [{ text: k === 'a' ? tr.a.text : tr.b.dialect_text, changed: false }]} turns={tr[k].turns!} kind={k} /></div>
+                : (
+                  <p className="said">
+                    {d ? <Segs segs={d[k]} kind={k} /> : (k === 'a' ? tr.a.text : tr.b.dialect_text) || '(인식된 내용 없음)'}
+                  </p>
+                )}
+              {k === 'a' && tr.speaker_note && <p className="note">{tr.speaker_note}</p>}
               {k === 'b' && <p className="std"><b>표준어</b> {tr.b.standard_text}</p>}
               {k === 'b' && tr.b.intent && <IntentCard intent={tr.b.intent} />}
               {k === 'b' && !!tr.b.snapped?.length && (

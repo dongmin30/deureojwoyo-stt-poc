@@ -33,3 +33,12 @@ function merge(chars: string[], flags: boolean[]): Seg[] {
   })
   return out
 }
+
+/** 화자 구간(글자 위치)에 맞춰 조각을 잘라, 구간마다 조각 묶음을 돌려준다. */
+export function splitByTurns<T extends { start: number; end: number }>(segs: Seg[], turns: T[]): { turn: T; segs: Seg[] }[] {
+  const chars = segs.flatMap(s => norm(s.text).map(c => ({ c, changed: s.changed })))
+  return turns.map(turn => {
+    const part = chars.slice(turn.start, turn.end)
+    return { turn, segs: merge(part.map(x => x.c), part.map(x => x.changed)) }
+  })
+}

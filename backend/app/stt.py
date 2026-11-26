@@ -21,6 +21,10 @@ class STTProvider:
     def transcribe(self, wav_path: Path, prompt: str | None = None) -> str:
         raise NotImplementedError
 
+    def transcribe_words(self, wav_path: Path, prompt: str | None = None) -> tuple[str, list | None]:
+        """글과 낱말 시각 [(시작 초, 끝 초, 낱말)]. 낱말 시각을 못 주는 공급자는 None (화자 구분 불가)."""
+        return self.transcribe(wav_path, prompt), None
+
 
 class OpenAISTT(STTProvider):
     name = "openai"
@@ -91,6 +95,12 @@ class LocalWhisperSTT(STTProvider):
             return self._model
 
     def transcribe(self, wav_path: Path, prompt: str | None = None) -> str:
+        return self._transcribe(wav_path, prompt, self._run)
+
+    def transcribe_words(self, wav_path: Path, prompt: str | None = None) -> tuple[str, list | None]:
+        return self._transcribe(wav_path, prompt, self._run_words)
+
+    def _transcribe(self, wav_path: Path, prompt: str | None, run):
         try:
             import soundfile as sf
 
@@ -100,7 +110,7 @@ class LocalWhisperSTT(STTProvider):
             if audio.ndim > 1:
                 audio = audio.mean(axis=1)
             try:
-                return self._run(audio, prompt)
+                return run(audio, prompt)
             except RuntimeError as e:
                 # 시연 중 GPU 라이브러리 문제(cuBLAS/cuDNN 없음, 드라이버 오류 등)가 나면 CPU 로 바꿔 한 번 더 시도
                 if self.device == "cpu":
@@ -108,13 +118,22 @@ class LocalWhisperSTT(STTProvider):
                 log.warning("GPU 인식 실패, CPU 로 전환합니다: %s", e)
                 with self._lock:
                     self.device, self._model = "cpu", None
-                return self._run(audio, prompt)
+                return run(audio, prompt)
         except Exception as e:  # noqa: BLE001
             raise STTError(f"로컬 Whisper 인식 실패: {e}") from e
 
     def _run(self, audio, prompt: str | None) -> str:
         segments, _ = self._get_model().transcribe(audio, language="ko", initial_prompt=prompt or None, beam_size=5)
         return " ".join(s.text.strip() for s in segments).strip()
+
+    def _run_words(self, audio, prompt: str | None) -> tuple[str, list]:
+        segments, _ = self._get_model().transcribe(
+            audio, language="ko", initial_prompt=prompt or None, beam_size=5, word_timestamps=True,
+            # 통화 끝의 조용한 구간에서 없는 말을 지어내는 것을 줄인다 (낱말 시각이 있을 때만 쓸 수 있는 옵션)
+            hallucination_silence_threshold=1.0)
+        segments = list(segments)
+        text = " ".join(s.text.strip() for s in segments).strip()
+        return text, [(w.start, w.end, w.word) for s in segments for w in s.words or []]
 
 
 class MockSTT(STTProvider):

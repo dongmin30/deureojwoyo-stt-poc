@@ -1,0 +1,9 @@
+{
+  "motto": "시험용 답지",
+  "problems": [
+    {"id": "t1", "region": "gyeongsang", "place": "시험 전화", "line": "정구지 모종 인자 심어도 됩니꺼",
+     "question": "무엇을 묻나요?", "choices": ["부추", "사람", "인삼", "지원금"], "answer": 0, "why": "정구지는 부추", "keywords": ["부추"], "audio": "c_audio.wav"},
+    {"id": "t2", "region": "none", "place": "시험 전화", "line": "그거 좀 해 주세요",
+     "question": "어떻게 할까요?", "choices": ["접수", "되묻기"], "answer": 1, "why": "근거 없음", "keywords": [], "audio": ""}
+  ]
+}

@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useState } from 'react'
+import { splitByTurns } from './diff'
 import type { Seg } from './diff'
-import type { FeedbackTarget } from './api'
+import type { FeedbackTarget, Turn } from './api'
 
 export type RunId = number | string
 export type FbMap = Record<string, boolean>
@@ -94,6 +95,20 @@ export function Segs({ segs, kind }: { segs: Seg[]; kind: 'a' | 'b' }) {
         ? <span key={i} className={kind === 'a' ? 'diff-a' : 'diff-b'}>{s.text}</span>
         : <span key={i}>{s.text}</span>)}
     </>
+  )
+}
+
+/** 화자별로 줄을 나눈 받아쓰기. 먼저 말한 사람이 '화자 1' */
+export function TurnList({ segs, turns, kind }: { segs: Seg[]; turns: Turn[]; kind: 'a' | 'b' }) {
+  return (
+    <ol className="turns">
+      {splitByTurns(segs, turns).map(({ turn, segs: part }, i) => (
+        <li key={i} className={'turn s' + (turn.speaker + 1)}>
+          <span className="who">화자 {turn.speaker + 1}</span>
+          <span className="line"><Segs segs={part} kind={kind} /></span>
+        </li>
+      ))}
+    </ol>
   )
 }
 

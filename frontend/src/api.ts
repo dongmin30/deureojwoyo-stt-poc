@@ -48,6 +48,36 @@ export interface Case {
 
 export interface KeywordScore { hit: number; total: number; missing: string[] }
 
+/** 은행 상담원 시뮬레이션 (data/bank.json) */
+export interface BankScenario {
+  id: string
+  who: string
+  region: string
+  region_name: string
+  title: string
+  line: string
+  expected: string
+  has_audio: boolean
+}
+export interface BankData { tasks: { id: string; title: string; snippet: string }[]; scenarios: BankScenario[] }
+/** 글로 찾은 업무 안내. task 가 null 이면 찾지 못함 */
+export interface BankRoute { task: string | null; score: number }
+
+/** 상담사 답지 체험 문제 (data/quiz.json) */
+export interface QuizProblem {
+  id: string
+  region: string
+  place: string
+  line: string
+  question: string
+  choices: string[]
+  answer: number
+  why: string
+  keywords: string[]
+  has_audio: boolean
+}
+export interface QuizData { motto: string; problems: QuizProblem[] }
+
 /** 사람 상담원 옆 화면: 사투리 낱말 풀이(사전) + 한 줄 요점·확인 질문(AI) */
 export interface Assist {
   glossary: { word: string; meaning: string }[]
@@ -63,7 +93,9 @@ export interface TranscribeResult {
   input_mode: 'audio' | 'text'
   assist?: Assist | null
   score?: { a: KeywordScore | null; b: KeywordScore | null } | null
-  a: { text: string; ms: number; cer: number | null }
+  /** 화자 구분을 켰는데 나누지 못한 까닭 */
+  speaker_note?: string | null
+  a: { text: string; ms: number; cer: number | null; turns?: Turn[] | null }
   b: {
     raw_text: string
     dialect_text: string
@@ -73,6 +105,8 @@ export interface TranscribeResult {
     /** 발음 보정 모드에서 상황 낱말로 되돌린 낱말 (보건서에 → 보건소에) */
     snapped?: { from: string; to: string }[]
     intent?: Intent | null
+    /** dialect_text 에서 화자가 바뀌는 자리 */
+    turns?: Turn[] | null
     ms: number
     cer: number | null
     cer_standard: number | null
@@ -81,6 +115,9 @@ export interface TranscribeResult {
   convert_ms: number
   audio: { raw_url: string; pre_url: string } | null
 }
+
+/** 한 사람이 이어서 말한 구간: 글의 start~end 글자 (speaker 0 = 먼저 말한 사람) */
+export interface Turn { speaker: number; start: number; end: number }
 
 export interface SearchResultItem { id: string; title: string; snippet: string; score: number }
 export interface SearchResponse { query: string; results: SearchResultItem[]; hit: boolean | null }
@@ -127,6 +164,8 @@ export interface TranscribeParams {
   preClarity: boolean
   /** 표준어지만 발음이 어눌한 화자 */
   unclearSpeech: boolean
+  /** 두 사람 대화: 누가 말했는지 나눠서 보여 준다 */
+  splitSpeakers?: boolean
   /** 상담: 앞선 대화 (두루뭉술한 말의 뜻을 추정하는 근거) */
   history?: ChatTurn[]
 }
@@ -208,6 +247,9 @@ export const api = {
   searchDocs: () => request<SearchDocMeta[]>('/api/search_docs'),
   samples: () => request<string[]>('/api/samples'),
   cases: () => request<Case[]>('/api/cases'),
+  quiz: () => request<QuizData>('/api/quiz'),
+  bank: () => request<BankData>('/api/bank'),
+  bankRoute: (runId: number | string) => postJson<{ a: BankRoute; b: BankRoute }>('/api/bank/route', { run_id: runId }),
 
   transcribe(p: TranscribeParams): Promise<TranscribeResult> {
     const f = new FormData()
@@ -227,6 +269,7 @@ export const api = {
     f.append('pre_denoise', String(p.preDenoise))
     f.append('pre_clarity', String(p.preClarity))
     f.append('unclear_speech', String(p.unclearSpeech))
+    if (p.splitSpeakers) f.append('split_speakers', 'true')
     if (p.history?.length) f.append('history', JSON.stringify(p.history))
     if (p.text) f.append('text', p.text)
     if (p.caseId) f.append('case_id', p.caseId)

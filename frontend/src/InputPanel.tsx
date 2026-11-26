@@ -18,6 +18,7 @@ export interface InputParams {
   preDenoise: boolean
   preClarity: boolean
   unclearSpeech: boolean
+  splitSpeakers: boolean
 }
 
 const STORAGE_KEY = 'poc.participant'
@@ -66,6 +67,7 @@ export default function InputPanel({ participant, onParticipant, regions, sample
   const [region, setRegion] = useState('none')
   const [isElderly, setIsElderly] = useState(true)
   const [unclear, setUnclear] = useState(false)
+  const [twoSpeakers, setTwoSpeakers] = useState(false)
   const [reference, setReference] = useState('')
   const [pre, setPre] = useState({ loudnorm: false, vad: true, tempo: false, denoise: false, clarity: false })
   const [recording, setRecording] = useState(false)
@@ -81,7 +83,7 @@ export default function InputPanel({ participant, onParticipant, regions, sample
   const base = (): InputParams => ({
     region, isElderly, reference: reference.trim(),
     preLoudnorm: pre.loudnorm, preVad: pre.vad, preTempo: pre.tempo, preDenoise: pre.denoise,
-    preClarity: pre.clarity, unclearSpeech: unclear,
+    preClarity: pre.clarity, unclearSpeech: unclear, splitSpeakers: twoSpeakers,
   })
   paramsRef.current = base
 
@@ -209,6 +211,14 @@ export default function InputPanel({ participant, onParticipant, regions, sample
               onClick={() => setUnclear(v => !v)}>
               <span className="knob" aria-hidden="true" />
               {unclear ? '예' : '아니요'}
+            </button>
+          </div>
+          <div className="field">
+            <span className="field-lbl">두 사람 대화 (화자 구분)</span>
+            <button type="button" role="switch" aria-checked={twoSpeakers} className={'toggle' + (twoSpeakers ? ' on' : '')}
+              onClick={() => setTwoSpeakers(v => !v)}>
+              <span className="knob" aria-hidden="true" />
+              {twoSpeakers ? '예' : '아니요'}
             </button>
           </div>
           {extra && <div className="extra">{extra}</div>}

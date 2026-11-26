@@ -77,9 +77,9 @@ def test_transcribe_upload_response_shape(client, tmp_path):
         )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"run_id", "duration_s", "convert_ms", "input_mode", "a", "b", "assist", "score", "audio"}
-    assert set(body["a"]) == {"text", "ms", "cer"}
-    assert set(body["b"]) == {"raw_text", "dialect_text", "standard_text", "rejected", "snapped", "intent", "ms", "cer",
+    assert set(body) == {"run_id", "duration_s", "convert_ms", "input_mode", "speaker_note", "a", "b", "assist", "score", "audio"}
+    assert set(body["a"]) == {"text", "ms", "cer", "turns"}
+    assert set(body["b"]) == {"raw_text", "dialect_text", "standard_text", "rejected", "snapped", "intent", "turns", "ms", "cer",
                               "cer_standard", "steps_ms"}
     assert set(body["b"]["steps_ms"]) == {"preprocess", "stt", "correct"}
     assert body["duration_s"] == pytest.approx(2.5, abs=0.05)

@@ -26,6 +26,7 @@ from pydantic import BaseModel, BeforeValidator
 from starlette.concurrency import run_in_threadpool
 
 from . import audio
+from .bank import Bank
 from .assist import case_audio_path, glossary, keyword_score, load_cases, public_case
 from .config import ConfigError, Settings
 from .db import COLUMN_NAMES, Database
@@ -59,6 +60,10 @@ class CounselRequest(BaseModel):
     path: Literal["a", "b"]
     scenario_id: str
     history: list[dict] = []
+
+
+class BankRouteRequest(BaseModel):
+    run_id: RunId
 
 
 class SearchRequest(BaseModel):
@@ -105,6 +110,11 @@ class AppState:
         self.search = SearchEngine(self.docs)
         # 상담원 화면용 사례 목록 (data/cases.json + 녹음 폴더의 cases_local.json)
         self.cases = load_cases(settings.data_dir, settings.cases_audio_dir)
+        # 상담사 답지 체험 (/quiz): 문제는 data/quiz.json, 녹음은 사례 녹음 폴더에서 찾는다 (없으면 글로 진행)
+        quiz_path = settings.data_dir / "quiz.json"
+        self.quiz = _load_json(quiz_path) if quiz_path.is_file() else {"motto": "", "problems": []}
+        # 은행 상담원 시뮬레이션 (/bank): 시나리오는 data/bank.json, AI 음성은 사례 녹음 폴더 옆(../음성/은행)
+        self.bank = Bank(settings.data_dir)
         self.stt = stt or make_stt(settings)
         self.llm = llm or make_llm(settings)
         # 워크숍 실습 (소리 손질만 비교). 참가자 녹음은 storage/workshop 에 30분만 둔다
@@ -320,6 +330,52 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             raise HTTPException(404, "이 사례에는 녹음 파일이 없습니다")
         return FileResponse(path)
 
+    @app.get("/api/quiz")
+    def quiz(request: Request):
+        state = st(request)
+        audio_dir = state.settings.cases_audio_dir
+        return {
+            "motto": state.quiz.get("motto", ""),
+            "problems": [{**{k: v for k, v in p.items() if k != "audio"}, "has_audio": bool(case_audio_path(p, audio_dir))}
+                         for p in state.quiz.get("problems", [])],
+        }
+
+    @app.get("/api/quiz/{problem_id}/audio")
+    def quiz_audio(problem_id: str, request: Request):
+        state = st(request)
+        problem = next((p for p in state.quiz.get("problems", []) if p["id"] == problem_id), None)
+        path = case_audio_path(problem, state.settings.cases_audio_dir) if problem else None
+        if not path:
+            raise HTTPException(404, "이 문제에는 녹음 파일이 없습니다")
+        return FileResponse(path)
+
+    @app.get("/api/bank")
+    def bank(request: Request):
+        state = st(request)
+        audio_dir = state.settings.cases_audio_dir
+        return {
+            "tasks": [{"id": t["id"], "title": t["title"], "snippet": t["snippet"]} for t in state.bank.tasks],
+            "scenarios": [{**{k: v for k, v in s.items() if k not in ("audio", "voice")},
+                           "has_audio": bool(case_audio_path(s, audio_dir))}
+                          for s in state.bank.scenarios],
+        }
+
+    @app.get("/api/bank/{scenario_id}/audio")
+    def bank_audio(scenario_id: str, request: Request):
+        state = st(request)
+        scenario = state.bank.scenario(scenario_id)
+        path = case_audio_path(scenario, state.settings.cases_audio_dir) if scenario else None
+        if not path:
+            raise HTTPException(404, "이 시나리오에는 음성 파일이 없습니다")
+        return FileResponse(path)
+
+    @app.post("/api/bank/route")
+    def bank_route(req: BankRouteRequest, request: Request):
+        """같은 업무 안내 검색에 '보정 없이 받아 적은 글'과 '들어줘요가 표준어로 옮긴 글'을 각각 넣는다."""
+        state = st(request)
+        run = get_run_or_404(state, req.run_id)
+        return {"a": state.bank.route(run["a_text"] or ""), "b": state.bank.route(run["b_standard_text"] or "")}
+
     @app.get("/api/audio/{filename}")
     def get_audio(filename: str, request: Request):
         audio_dir = st(request).settings.audio_dir
@@ -349,6 +405,7 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
         pre_denoise: str | None = Form(None),
         pre_clarity: str | None = Form(None),
         unclear_speech: str | None = Form(None),
+        split_speakers: str | None = Form(None),
         history: str | None = Form(None),
         text: str | None = Form(None),
         case_id: str | None = Form(None),
@@ -437,6 +494,7 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
                 history=parse_history(history) if sim in ("counsel", "assist") else [],
                 topics=lambda t: [d["title"] for d in search_engine.related_docs(t)],
                 text=text,
+                split_speakers=_as_bool(split_speakers, False),
             )
             try:
                 result = run_pipeline(inp, state.stt, state.llm)
@@ -524,6 +582,7 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
             "duration_s": result["duration_s"],
             "convert_ms": result["convert_ms"],
             "input_mode": result["input_mode"],
+            "speaker_note": result["speaker_note"],
             "a": a,
             "b": b,
             "assist": assist,

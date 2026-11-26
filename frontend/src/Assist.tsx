@@ -248,7 +248,7 @@ function ScoreLine({ s, label }: { s?: KeywordScore | null; label: string }) {
 }
 
 /** 받아 적은 문장에서 사투리 낱말에 뜻을 달아 보여 준다 (메누리<small>며느리</small>) */
-function Marked({ text, glossary }: { text: string; glossary: { word: string; meaning: string }[] }) {
+export function Marked({ text, glossary }: { text: string; glossary: { word: string; meaning: string }[] }) {
   if (!text) return <span className="none">(인식된 내용 없음)</span>
   if (!glossary.length) return <>{text}</>
   const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
