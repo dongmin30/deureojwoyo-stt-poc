@@ -56,11 +56,11 @@ def test_short_unvoiced_sentence_follows_nearest(tmp_path):
 
 
 def test_project_turns_keeps_boundaries_after_correction():
-    src = "어, 건우야. 네, 할머니. 잘 계세요? 그래, 잘 있다."
+    src = "어, 민수야. 네, 할머니. 잘 계세요? 그래, 잘 있다."
     turns = [{"speaker": 0, "start": 0, "end": 7}, {"speaker": 1, "start": 8, "end": 23}, {"speaker": 0, "start": 24, "end": 33}]
-    dst = "어, 건우야. 네, 할머니. 어. 잘, 잘 계세요? 그래, 잘 있데이."
+    dst = "어, 민수야. 네, 할머니. 어. 잘, 잘 계세요? 그래, 잘 있데이."
     out = speakers.project_turns(src, dst, turns)
-    assert [dst[t["start"]:t["end"]].strip() for t in out] == ["어, 건우야.", "네, 할머니. 어. 잘, 잘 계세요?", "그래, 잘 있데이."]
+    assert [dst[t["start"]:t["end"]].strip() for t in out] == ["어, 민수야.", "네, 할머니. 어. 잘, 잘 계세요?", "그래, 잘 있데이."]
     assert [t["speaker"] for t in out] == [0, 1, 0]
 
 

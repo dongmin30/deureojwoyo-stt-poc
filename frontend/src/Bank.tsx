@@ -12,13 +12,13 @@ interface Run { scenario: BankScenario; tr: TranscribeResult; route: { a: BankRo
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-export function BankTop({ mock }: { mock: boolean }) {
+export function BankTop({ mock, sub = '은행 상담원 시뮬레이션' }: { mock: boolean; sub?: string }) {
   return (
     <>
       <header className="topbar">
         <div className="topbar-in ws-top">
           <a className="brand" href="/"><Logo size={30} /><span>들어줘요</span></a>
-          <span className="ws-top-sub">은행 상담원 시뮬레이션</span>
+          <span className="ws-top-sub">{sub}</span>
           <div className="top-right"><ThemeToggle /></div>
         </div>
       </header>

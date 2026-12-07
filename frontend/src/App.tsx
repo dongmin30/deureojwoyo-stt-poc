@@ -9,10 +9,9 @@ import { charDiff } from './diff'
 import InputPanel, { loadParticipant, saveParticipant } from './InputPanel'
 import type { InputParams, Participant } from './InputPanel'
 import Bank, { BankTop } from './Bank'
+import Desk, { DeskTop } from './Desk'
 import Quiz, { QuizTop } from './Quiz'
 import Summary from './Summary'
-import Workshop, { WorkshopTop } from './Workshop'
-import { WorkshopResults, WorkshopSurvey } from './WorkshopSurvey'
 import { Audio, Feedback, Icon, Logo, Progress, STAGES, Segs, SideHead, ThemeToggle, TurnList, fbKey, pct, speak } from './parts'
 import type { FbMap, RunId } from './parts'
 
@@ -72,7 +71,7 @@ export default function App() {
 
   // 외부 공유 시 접속 코드: QR/링크의 ?code= 로 자동 통과, 아니면 코드 입력 화면
   const [locked, setLocked] = useState(false)
-  // ?code= 로그인이 끝나기 전에 워크숍 화면이 API 를 부르면 401 이 나므로, 첫 확인이 끝난 뒤에 그린다
+  // ?code= 로그인이 끝나기 전에 화면이 API 를 부르면 401 이 나므로, 첫 확인이 끝난 뒤에 그린다
   const [booted, setBooted] = useState(false)
 
   const loadAll = useCallback(() => {
@@ -235,24 +234,19 @@ export default function App() {
     </>
   )
 
-  // 워크숍 실습 화면: 참가자 휴대폰용이라 상단 탭·기술 용어 없이 따로 보여 준다 (?code= 통과는 위 boot 가 경로와 무관하게 처리)
-  if (path === '/workshop' || path.startsWith('/workshop/')) {
-    const wsTop = <WorkshopTop mock={!!status?.mock} />
-    if (locked) return <>{wsTop}<AccessGate onPass={() => void boot()} /></>
-    if (!booted) {
-      return <>{wsTop}<main className="page ws-page"><p className="ws-wait" role="status"><span className="spinner" aria-hidden="true" />불러오는 중…</p></main></>
-    }
-    const page = path === '/workshop/survey' ? <WorkshopSurvey nav={nav} />
-      : path === '/workshop/results' ? <WorkshopResults />
-        : <Workshop nav={nav} />
-    return <>{wsTop}<main className="page ws-page">{page}</main></>
-  }
-
   // 은행 상담원 시뮬레이션: 최종발표 시연용. 한 화면을 좌우로 나눠 보여 준다
   if (path === '/bank') {
     const bankTop = <BankTop mock={!!status?.mock} />
     if (locked) return <>{bankTop}<AccessGate onPass={() => void boot()} /></>
     return <>{bankTop}<main className="page">{booted ? <Bank /> : <p className="ws-wait" role="status"><span className="spinner" aria-hidden="true" />불러오는 중…</p>}</main></>
+  }
+
+  // 상담사 화면: 서비스의 첫 화면. 전화를 받아 고객과 주고받는 말을 대화로 보여 주고 옆에서 분석한다
+  // (예전 비교·실험 화면은 /lab 으로 옮겼다)
+  if (path === '/' || path === '/desk' || path.startsWith('/workshop')) {
+    const deskTop = <DeskTop mock={!!status?.mock} />
+    if (locked) return <>{deskTop}<AccessGate onPass={() => void boot()} /></>
+    return <>{deskTop}<main className="page desk-page">{booted ? <Desk /> : <p className="ws-wait" role="status"><span className="spinner" aria-hidden="true" />불러오는 중…</p>}</main></>
   }
 
   // 상담사 답지 체험: 최종발표용. 휴대폰에서도 쓰도록 상단 탭 없이 따로 보여 준다
@@ -335,11 +329,11 @@ function Header({ path, nav, tab, setTab, status }: {
   path: string; nav: (to: string) => void; tab: Tab; setTab: (t: Tab) => void; status: Status | null
 }) {
   const onSummary = path === '/summary'
-  const go = (t: Tab) => { setTab(t); if (onSummary) nav('/') }
+  const go = (t: Tab) => { setTab(t); if (onSummary) nav('/lab') }
   return (
     <header className="topbar">
       <div className="topbar-in">
-        <a className="brand" href="/" onClick={e => { e.preventDefault(); nav('/') }}>
+        <a className="brand" href="/lab" onClick={e => { e.preventDefault(); nav('/lab') }}>
           <Logo size={32} />
           <span>들어줘요</span>
         </a>
@@ -352,9 +346,7 @@ function Header({ path, nav, tab, setTab, status }: {
             onClick={() => go('assist')}>상담원 화면</button>
           <a className={onSummary ? 'on' : ''} href="/summary" aria-current={onSummary ? 'page' : undefined}
             onClick={e => { e.preventDefault(); nav('/summary') }}>결과 요약</a>
-          <a href="/bank" onClick={e => { e.preventDefault(); nav('/bank'); window.scrollTo(0, 0) }}>은행 시연</a>
-          <a href="/quiz" onClick={e => { e.preventDefault(); nav('/quiz'); window.scrollTo(0, 0) }}>상담사 답지</a>
-          <a href="/workshop" onClick={e => { e.preventDefault(); nav('/workshop'); window.scrollTo(0, 0) }}>워크숍 실습</a>
+          <a href="/" onClick={e => { e.preventDefault(); nav('/'); window.scrollTo(0, 0) }}>← 상담사 화면</a>
         </nav>
         <div className="top-right">
           {status && (

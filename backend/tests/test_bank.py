@@ -23,7 +23,7 @@ def test_missing_bank_file_means_no_tasks(tmp_path):
 def test_bank_lists_scenarios_without_file_paths(client):
     body = client.get("/api/bank").json()
     assert {"card_lost", "transfer"} <= {t["id"] for t in body["tasks"]}
-    assert set(body["tasks"][0]) == {"id", "title", "snippet"}
+    assert set(body["tasks"][0]) == {"id", "title", "snippet", "steps"}
     first, second = body["scenarios"]
     assert first["has_audio"] is True and second["has_audio"] is False
     assert "audio" not in first and "voice" not in first

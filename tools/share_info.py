@@ -20,7 +20,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TAILSCALE = Path(r"C:\Program Files\Tailscale\tailscale.exe")
 QR_PATH = ROOT / "share_qr.png"
-WORKSHOP_QR_PATH = ROOT / "share_qr_workshop.png"  # 워크숍 실습 화면(/workshop)으로 바로 들어가는 QR
 
 
 def public_base_url() -> str:
@@ -84,19 +83,14 @@ def main() -> int:
     else:
         base = public_base_url()
     with_code = f"{base}/?code={args.code}"
-    workshop = f"{base}/workshop?code={args.code}"
     write_qr(with_code, QR_PATH)
-    write_qr(workshop, WORKSHOP_QR_PATH)
 
     print()
     print("=" * 64)
     print(f"  공개 주소   : {base}")
     print(f"  접속 코드   : {args.code}")
-    print(f"  [워크숍] 참가자에게 줄 실습 링크: {workshop}")
-    print(f"  [워크숍] 실습 QR : {WORKSHOP_QR_PATH}")
-    print(f"  [워크숍] 사용법  : {base}/guide/index.html")
-    print(f"  전체 서비스 링크 : {with_code}")
-    print(f"  전체 서비스 QR   : {QR_PATH}")
+    print(f"  접속 링크   : {with_code}")
+    print(f"  접속 QR     : {QR_PATH}")
     print("=" * 64)
     if args.cf_log:
         print("  이 주소는 실행할 때마다 바뀝니다. QR 은 지금 만든 것만 유효합니다.")
@@ -104,9 +98,7 @@ def main() -> int:
     ok = wait_until_reachable(f"{base}/api/status")
     print("  -> 외부에서 접속 가능합니다." if ok else "  -> 아직 응답이 없습니다. 잠시 뒤 휴대폰(LTE)으로 직접 열어 보세요.")
     if not args.no_open:
-        # 워크숍에서 바로 쓰도록 실습 QR 과 실습 화면을 연다 (전체 서비스는 위 링크로)
-        webbrowser.open(str(WORKSHOP_QR_PATH))
-        webbrowser.open(workshop)
+        webbrowser.open(with_code)
     return 0 if ok else 2
 
 

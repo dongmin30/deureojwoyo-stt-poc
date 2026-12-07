@@ -7,6 +7,7 @@ import hmac
 import io
 import json
 import logging
+import os
 import re
 import secrets
 import subprocess
@@ -25,7 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, BeforeValidator
 from starlette.concurrency import run_in_threadpool
 
-from . import audio
+from . import audio, calls
 from .bank import Bank
 from .assist import case_audio_path, glossary, keyword_score, load_cases, public_case
 from .config import ConfigError, Settings
@@ -35,7 +36,7 @@ from .intent import counsel_hint, parse_history
 from .llm import LLMError, LLMProvider, make_llm
 from .pipeline import PipelineInput, run_pipeline
 from .search import SearchEngine, hit_at_k
-from .stt import STTError, STTProvider, make_stt
+from .stt import LocalWhisperSTT, STTError, STTProvider, make_stt
 from .workshop import MAX_UPLOAD_BYTES, OPTION_KEYS, WorkshopError, WorkshopStore, is_local_request
 
 log = logging.getLogger("poc")
@@ -44,6 +45,9 @@ SAMPLE_EXTS = {".wav", ".mp3", ".m4a", ".webm", ".ogg", ".flac"}
 SEARCH_CONTEXT = "사용자가 검색엔진에 찾고 싶은 것을 말로 검색하는 상황 (고령자 복지, 병원·약국, 버스·요금·공과금, 농사·날씨 정보)"
 EMPTY_UTTERANCE = "(음성이 인식되지 않았습니다)"
 SIMS = ("counsel", "search", "assist")
+MAX_CALL_SECONDS = 180  # 올리는 통화 녹음 길이 한도
+MAX_CALL_BYTES = 40 * 1024 * 1024
+MAX_LIVE_BYTES = 4 * 1024 * 1024   # 실제 통화의 한 마디 (30초쯤)
 ASSIST_CONTEXT = "사람 상담원이 어르신의 전화를 받는 상황 (생활 민원·택배·병원·복지·안부 등 무엇이든)"
 MAX_TEXT_CHARS = 500  # 문장 입력 길이 제한
 # 발음 보정 모드에서 STT 힌트에 넣는 자주 묻는 상황 낱말 (말을 듣기 전이라 관련 낱말을 고를 수 없으므로 고정)
@@ -116,6 +120,11 @@ class AppState:
         # 은행 상담원 시뮬레이션 (/bank): 시나리오는 data/bank.json, AI 음성은 사례 녹음 폴더 옆(../음성/은행)
         self.bank = Bank(settings.data_dir)
         self.stt = stt or make_stt(settings)
+        # 통화 녹음 올리기는 두 사람 말이 섞여 더 어려우므로 큰 받아쓰기 모델을 따로 쓴다 (PC 안 받아쓰기일 때만, 처음 쓸 때 불러온다)
+        call_model = os.getenv("CALL_WHISPER_MODEL", "large-v3").strip()
+        self.call_stt = self.stt
+        if stt is None and settings.stt_provider == "local" and call_model and call_model != settings.local_whisper_model:
+            self.call_stt = LocalWhisperSTT(call_model, os.getenv("LOCAL_WHISPER_DEVICE", "cpu").strip() or "cpu")
         self.llm = llm or make_llm(settings)
         # 워크숍 실습 (소리 손질만 비교). 참가자 녹음은 storage/workshop 에 30분만 둔다
         self.workshop = WorkshopStore(settings.storage_dir / "workshop", self.stt,
@@ -354,16 +363,22 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
         state = st(request)
         audio_dir = state.settings.cases_audio_dir
         return {
-            "tasks": [{"id": t["id"], "title": t["title"], "snippet": t["snippet"]} for t in state.bank.tasks],
-            "scenarios": [{**{k: v for k, v in s.items() if k not in ("audio", "voice")},
-                           "has_audio": bool(case_audio_path(s, audio_dir))}
+            "tasks": [{"id": t["id"], "title": t["title"], "snippet": t["snippet"], "steps": t.get("steps", [])}
+                      for t in state.bank.tasks],
+            "scenarios": [{**{k: v for k, v in s.items() if k not in ("audio", "voice", "reply")},
+                           "has_audio": bool(case_audio_path(s, audio_dir)),
+                           # 확인 질문에 고객이 답하는 둘째 말 (음성 파일이 있을 때만 화면에서 쓴다)
+                           "reply_line": (s.get("reply") or {}).get("line", ""),
+                           "has_reply_audio": bool(case_audio_path(s.get("reply") or {}, audio_dir))}
                           for s in state.bank.scenarios],
         }
 
     @app.get("/api/bank/{scenario_id}/audio")
-    def bank_audio(scenario_id: str, request: Request):
+    def bank_audio(scenario_id: str, request: Request, turn: int = 1):
         state = st(request)
         scenario = state.bank.scenario(scenario_id)
+        if scenario and turn == 2:
+            scenario = scenario.get("reply") or {}
         path = case_audio_path(scenario, state.settings.cases_audio_dir) if scenario else None
         if not path:
             raise HTTPException(404, "이 시나리오에는 음성 파일이 없습니다")
@@ -379,6 +394,150 @@ def create_app(settings: Settings | None = None, stt: STTProvider | None = None,
         run = get_run_or_404(state, req.run_id)
         b_view = f"{run['b_standard_text'] or ''} {run.get('assist_gist') or ''}".strip()
         return {"a": state.bank.route(run["a_text"] or ""), "b": state.bank.route(b_view)}
+
+    def recordings_dir(state: AppState) -> Path | None:
+        # 시연용 통화 녹음 폴더 (저장소 밖 ../음성/통화사례). 여기 둔 파일은 상담사 화면의 전화 목록에 뜬다
+        base = state.settings.cases_audio_dir
+        return base.parent / "통화사례" if base else None
+
+    @app.get("/api/desk/recordings")
+    def desk_recordings(request: Request):
+        folder = recordings_dir(st(request))
+        if not folder or not folder.is_dir():
+            return []
+        return sorted(f.name for f in folder.iterdir() if f.is_file() and f.suffix.lower() in SAMPLE_EXTS)
+
+    @app.get("/api/desk/recordings/{name}")
+    def desk_recording(name: str, request: Request):
+        folder = recordings_dir(st(request))
+        path = (folder / name).resolve() if folder else None
+        if not path or path.parent != folder.resolve() or not path.is_file() or path.suffix.lower() not in SAMPLE_EXTS:
+            raise HTTPException(404, "녹음 파일을 찾을 수 없습니다")
+        return FileResponse(path)
+
+    @app.post("/api/desk/call")
+    def desk_call(
+        request: Request,
+        audio_file: UploadFile = File(..., alias="audio"),
+        region: str = Form("gyeongsang"),
+        words: str = Form(""),
+        agent: str = Form(""),
+        fresh: str = Form(""),
+    ):
+        """통화 녹음 한 개를 화자별 말풍선으로 나눈다 (상담사 화면의 녹음 올리기).
+
+        words 는 상담 분야 낱말(쉼표로 구분). 사투리 사전과 함께 받아쓰기에 미리 알려 준다.
+        agent 는 상담사 쪽 화자 번호(0|1). 비우면 응대하는 말투로 고른다 (화면에서 화자를 맞바꿀 때 쓴다).
+        같은 녹음·같은 설정은 처음 분석한 결과를 저장해 두고 다시 쓴다 (받아쓰기가 돌릴 때마다 조금씩 달라져서). fresh=1 이면 새로 분석한다.
+        """
+        state = st(request)
+        if not state.dialect.has_region(region):
+            raise HTTPException(400, f"알 수 없는 지역입니다: {region}")
+        suffix = Path(audio_file.filename or "").suffix.lower()
+        if not re.fullmatch(r"\.[0-9a-z]{1,5}", suffix):
+            suffix = ".bin"
+        # 낱말 칸을 비웠으면 녹음 폴더에 같이 둔 '파일이름.words.txt' 를 쓴다 (시연 녹음마다 분야 낱말을 적어 둘 수 있게)
+        folder = recordings_dir(state)
+        note = folder / f"{Path(audio_file.filename or '').stem}.words.txt" if folder else None
+        if not words.strip() and note and note.parent == folder and note.is_file():
+            words = note.read_text(encoding="utf-8-sig").strip()
+        field = [w.strip()[:20] for w in words.split(",") if w.strip()][:12]
+        tmp_dir = state.settings.storage_dir / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        src = tmp_dir / f"call_{uuid.uuid4().hex[:12]}{suffix}"
+        wav = src.with_suffix(".16k.wav")
+        cache_dir = state.settings.storage_dir / "calls_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            size = 0
+            digest = hashlib.sha1()
+            with src.open("wb") as f:
+                while chunk := audio_file.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_CALL_BYTES:
+                        raise HTTPException(413, "녹음 파일이 너무 큽니다")
+                    digest.update(chunk)
+                    f.write(chunk)
+            digest.update(json.dumps([region, field, agent, calls.VERSION], ensure_ascii=False).encode())
+            cached = cache_dir / f"{digest.hexdigest()}.json"
+            if cached.is_file() and not _as_bool(fresh, False):
+                return json.loads(cached.read_text(encoding="utf-8"))
+            audio.convert_to_wav(src, wav)
+            duration = audio.duration_s(wav)
+            if duration > MAX_CALL_SECONDS:
+                raise HTTPException(400, f"녹음은 {MAX_CALL_SECONDS // 60}분까지 올릴 수 있습니다")
+            context = "사람 상담원이 고객의 전화를 받는 상황" + (f" (상담 분야 낱말: {', '.join(field)})" if field else "")
+            result = calls.analyze(
+                wav, state.call_stt, state.llm,
+                hint=state.dialect.stt_hint(region, extra=field or None),
+                dictionary=state.dialect.dict_text(region), entries=state.dialect.entries(region),
+                region_name=state.dialect.region_name(region), context=context,
+                model_dir=state.settings.storage_dir / "models", agent=int(agent) if agent in ("0", "1") else None, field=field)
+        except audio.AudioError as e:
+            raise HTTPException(400, f"오디오를 처리하지 못했습니다: {e}") from e
+        except calls.CallError as e:
+            raise HTTPException(502, str(e)) from e
+        except STTError as e:
+            raise HTTPException(502, f"음성인식 실패: {e}") from e
+        except LLMError as e:
+            raise HTTPException(502, f"문맥 보정 실패: {e}") from e
+        finally:
+            src.unlink(missing_ok=True)
+            wav.unlink(missing_ok=True)
+        out = {"duration_s": duration, "words": ", ".join(field), "region": region, "region_name": state.dialect.region_name(region), **result}
+        cached.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        return out
+
+    @app.post("/api/desk/live")
+    def desk_live(
+        request: Request,
+        audio_file: UploadFile = File(..., alias="audio"),
+        call: str = Form(...),
+        region: str = Form("gyeongsang"),
+        words: str = Form(""),
+        agent: str = Form(""),
+    ):
+        """실제 통화: 마이크로 들어온 소리 조각을 받아 적고 화자별 말풍선으로 나눠 돌려준다 (상담사 화면의 통화 시작).
+
+        agent 는 상담사 쪽 화자 번호(0|1). 비우면 응대하는 말투로 고른다 (화면에서 화자를 맞바꾼 뒤에 보낸다).
+
+        call 은 화면이 통화마다 새로 만든 번호. 같은 번호로 온 말끼리 두 사람의 목소리를 견준다.
+        말소리는 저장하지 않는다 (받아 적은 뒤 지운다).
+        """
+        state = st(request)
+        if not state.dialect.has_region(region):
+            raise HTTPException(400, f"알 수 없는 지역입니다: {region}")
+        if not re.fullmatch(r"[0-9a-zA-Z_-]{6,40}", call):
+            raise HTTPException(400, "통화 번호가 올바르지 않습니다")
+        field = [w.strip()[:20] for w in words.split(",") if w.strip()][:12]
+        tmp_dir = state.settings.storage_dir / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        src = tmp_dir / f"live_{uuid.uuid4().hex[:12]}.wav"
+        wav = src.with_suffix(".16k.wav")
+        try:
+            data = audio_file.file.read(MAX_LIVE_BYTES + 1)
+            if len(data) > MAX_LIVE_BYTES:
+                raise HTTPException(413, "한 마디가 너무 깁니다")
+            src.write_bytes(data)
+            audio.convert_to_wav(src, wav)
+            context = "사람 상담원이 고객의 전화를 받는 상황" + (f" (상담 분야 낱말: {', '.join(field)})" if field else "")
+            return calls.analyze(
+                wav, state.call_stt, state.llm, memory=calls.live_memory(call), agent=int(agent) if agent in ("0", "1") else None,
+                hint=state.dialect.stt_hint(region, extra=field or None),
+                dictionary=state.dialect.dict_text(region), entries=state.dialect.entries(region),
+                region_name=state.dialect.region_name(region), context=context,
+                model_dir=state.settings.storage_dir / "models", field=field)
+        except audio.AudioError as e:
+            raise HTTPException(400, f"오디오를 처리하지 못했습니다: {e}") from e
+        except calls.CallError as e:
+            raise HTTPException(502, str(e)) from e
+        except STTError as e:
+            raise HTTPException(502, f"음성인식 실패: {e}") from e
+        except LLMError as e:
+            raise HTTPException(502, f"문맥 보정 실패: {e}") from e
+        finally:
+            src.unlink(missing_ok=True)
+            wav.unlink(missing_ok=True)
 
     @app.get("/api/audio/{filename}")
     def get_audio(filename: str, request: Request):

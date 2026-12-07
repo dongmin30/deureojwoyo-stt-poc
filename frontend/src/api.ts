@@ -58,10 +58,22 @@ export interface BankScenario {
   line: string
   expected: string
   has_audio: boolean
+  reply_line?: string
+  has_reply_audio?: boolean
 }
-export interface BankData { tasks: { id: string; title: string; snippet: string }[]; scenarios: BankScenario[] }
+export interface BankTask { id: string; title: string; snippet: string; steps?: string[] }
+export interface BankData { tasks: BankTask[]; scenarios: BankScenario[] }
 /** 글로 찾은 업무 안내. task 가 null 이면 찾지 못함 */
 export interface BankRoute { task: string | null; score: number }
+
+/** 통화 녹음을 화자별 말풍선으로 나눈 결과. a 는 그냥 받아 적은 글, b 는 사투리 낱말을 알려 주고 받아 적어 고친 글 */
+export interface CallTurn {
+  speaker: number; start: number; end: number; a: string; b: string; standard: string
+  glossary: { word: string; meaning: string }[]; gist: string
+}
+/** 실제 통화의 소리 조각 하나를 나눈 결과 (말이 없으면 turns 가 빈다) */
+export interface LiveResult { agent: number; turns: CallTurn[] }
+export interface CallResult { duration_s: number; words: string; region: string; region_name: string; agent: number; turns: CallTurn[] }
 
 /** 상담사 답지 체험 문제 (data/quiz.json) */
 export interface QuizProblem {
@@ -224,7 +236,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
     res = await fetch(url, init)
-  } catch {
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'TimeoutError') throw new Error('받아 적는 데 너무 오래 걸려 이 마디는 건너뛰었습니다. 이어서 듣습니다.')
     throw new Error('서버에 연결할 수 없습니다. 인터넷 연결을 확인하거나, 운영자에게 서버가 켜져 있는지 물어봐 주세요.')
   }
   if (!res.ok) throw new ApiError(await parseError(res), res.status)
@@ -249,6 +262,26 @@ export const api = {
   cases: () => request<Case[]>('/api/cases'),
   quiz: () => request<QuizData>('/api/quiz'),
   bank: () => request<BankData>('/api/bank'),
+  deskRecordings: () => request<string[]>('/api/desk/recordings'),
+  deskCall(audio: Blob, name: string, region: string, words: string, agent?: number, fresh = false): Promise<CallResult> {
+    const f = new FormData()
+    f.append('audio', audio, name)
+    f.append('region', region)
+    f.append('words', words)
+    if (agent !== undefined) f.append('agent', String(agent))
+    if (fresh) f.append('fresh', '1')
+    return request<CallResult>('/api/desk/call', { method: 'POST', body: f })
+  },
+  deskLive(audio: Blob, call: string, region: string, words: string, agent?: number): Promise<LiveResult> {
+    const f = new FormData()
+    f.append('audio', audio, 'turn.wav')
+    f.append('call', call)
+    f.append('region', region)
+    f.append('words', words)
+    if (agent !== undefined) f.append('agent', String(agent))
+    // 한 조각이 오래 걸리면 그 조각만 버리고 다음 말로 넘어간다 (뒤의 말풍선까지 멈추지 않게)
+    return request<LiveResult>('/api/desk/live', { method: 'POST', body: f, signal: AbortSignal.timeout(30000) })
+  },
   bankRoute: (runId: number | string) => postJson<{ a: BankRoute; b: BankRoute }>('/api/bank/route', { run_id: runId }),
 
   transcribe(p: TranscribeParams): Promise<TranscribeResult> {

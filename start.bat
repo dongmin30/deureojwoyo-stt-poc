@@ -32,7 +32,7 @@ if not exist ".env" (
 )
 
 rem ---- 4. 의존성 설치 (처음 한 번만)
-python -c "import fastapi, uvicorn, jiwer, rank_bm25, imageio_ffmpeg" >nul 2>&1
+python -c "import fastapi, uvicorn, jiwer, rank_bm25, imageio_ffmpeg, sherpa_onnx" >nul 2>&1
 if errorlevel 1 (
     echo [설치] 백엔드 Python 패키지를 설치합니다...
     python -m pip install -r backend\requirements.txt || (echo [오류] pip 설치 실패 & goto :fail)

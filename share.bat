@@ -45,7 +45,7 @@ if not exist ".env" (
 )
 
 rem ---- 4. 의존성 (처음 한 번만)
-python -c "import fastapi, uvicorn, jiwer, rank_bm25, imageio_ffmpeg, qrcode" >nul 2>&1
+python -c "import fastapi, uvicorn, jiwer, rank_bm25, imageio_ffmpeg, qrcode, sherpa_onnx" >nul 2>&1
 if errorlevel 1 (
     echo [설치] 백엔드 Python 패키지를 설치합니다...
     python -m pip install -r backend\requirements.txt || (echo [오류] pip 설치 실패 & goto :fail)
@@ -99,6 +99,9 @@ if errorlevel 1 (
 if "%MODE%"=="ts" goto :share_ts
 
 rem ---- 9. Cloudflare 임시 터널로 공개 (HTTPS -> 이 PC 의 8765). 터널 창을 닫으면 공개도 끝난다
+goto :share_cf
+
+:share_cf
 echo [공개] Cloudflare 터널을 켭니다...
 if not exist "%~dp0storage\tmp" mkdir "%~dp0storage\tmp"
 del "%CFLOG%" >nul 2>&1
